@@ -99,7 +99,7 @@ logger.LogInformation("NATS RequestTimeout={Timeout}", cnc.Connection.Opts.Reque
 public async Task<NatsAck> HandleEvent(NatsMsg<Event> msg, CancellationToken ct)
 {
     await ProcessEvent(msg.Data);
-    return NatsAck.Success;
+    return new NatsAck(true);
 }
 ```
 
@@ -120,11 +120,13 @@ public async Task<NatsAck> HandleEvent(NatsMsg<Event> msg, CancellationToken ct)
 
 - **Explicit ACK/NAK contract**: All handlers must return `Task<NatsAck>`.
 
-  - `NatsAck.Success` → SDK calls `AckAsync`
-  - `NatsAck.Fail` → SDK calls `NakAsync` or `AckTerminateAsync` based on `ShouldRetryDelivery`
+  - `new NatsAck(true)` → SDK calls `AckAsync`
+  - `new NatsAck(false)` → SDK calls `NakAsync` or `AckTerminateAsync` based on `ShouldRetryDelivery`
   - Unhandled exceptions → SDK leaves the message unacked (JetStream retry behavior applies); registered exception handlers may map the exception to a `NatsAck` instead
 
-- **Retry behavior**: Redelivery timing and limits are controlled by JetStream consumer/stream config (e.g., MaxDeliver, Backoff, DLQ policies).
+- **Retry behavior**: Redelivery timing and limits are controlled by JetStream consumer/stream config (e.g., MaxDeliver, Backoff), or per handler with `MaxAttempts` and `RetryBackoff`.
+
+- **Long handlers, shutdown and tracing**: see [Consumer reliability](./ConsumerReliability.md).
 
 **Example**:
 
@@ -135,11 +137,11 @@ public async Task<NatsAck> ProcessDurableEffect(NatsMsg<EffectTriggered> msg, Ca
     try
     {
         await ProcessCriticalEffect(msg.Data);
-        return NatsAck.Success; // SDK will Ack
+        return new NatsAck(true); // SDK will Ack
     }
     catch (Exception ex)
     {
-        return NatsAck.Fail; // SDK will Nak (JetStream retries per config)
+        return new NatsAck(false); // SDK will Nak (JetStream retries per config)
     }
 }
 ```
@@ -267,7 +269,7 @@ public async Task<NatsAck> ProcessAnalytics(NatsMsg<AnalyticsEvent> msg, Cancell
 {
     // Processing happens with parallelism and backpressure controlled by environment variables
     await analyticsService.ProcessEvent(msg.Data);
-    return NatsAck.Success;
+    return new NatsAck(true);
 }
 ```
 
@@ -286,7 +288,9 @@ public async Task<NatsAck> ProcessAnalytics(NatsMsg<AnalyticsEvent> msg, Cancell
 **Key Features**:
 
 - **Distributed coordination**: Lock resources across multiple service instances
+- **Automatic renewal**: A lock is held for as long as the handle is not disposed, however long the work takes
 - **Automatic cleanup**: Locks are automatically released when the handle is disposed
+- **Loss signal**: `handle.LockLost` is cancelled when the lock can no longer be guaranteed
 - **Timeout support**: Configurable timeout for lock acquisition attempts
 - **Owner identification**: Track which instance holds the lock
 - **Resource isolation**: Different keys provide independent locks
@@ -320,7 +324,7 @@ await cnc.SetupKVStoresAsync(); // Required before using locks
 **Basic Lock Usage**:
 
 ```csharp
-// Acquire a lock with default timeout (1.5 seconds)
+// Acquire a lock with default timeout (750 ms)
 var lockHandle = await cnc.AcquireDistributedLockAsync("my-resource-key");
 if (lockHandle != null)
 {
@@ -337,6 +341,29 @@ else
     Console.WriteLine("Resource is currently locked by another instance");
 }
 ```
+
+**Stop When the Lock Is Lost**:
+
+Renewal can fail, for example during a long NATS outage. Link the protected work to `LockLost`, otherwise it carries on while another instance takes the lock:
+
+```csharp
+await using var lockHandle = await cnc.AcquireDistributedLockAsync("nightly-report", ct: ct);
+if (lockHandle is null) return; // another instance holds it
+
+using var work = CancellationTokenSource.CreateLinkedTokenSource(ct, lockHandle.LockLost);
+await GenerateReportAsync(work.Token);
+```
+
+**Guarantees and Limits**:
+
+- A lease lasts 20 seconds and is renewed every 10. Failed renewals are retried; `LockLost` is cancelled 18 seconds after the last successful renewal, or as soon as a renewal finds that someone else has written or deleted the key.
+- `null` means the lock was still taken when the timeout ended. A real failure (no server, missing bucket, invalid key) throws; without a connection that takes about 5 seconds.
+- If the acquisition fails or is cancelled after its request was sent, the lock is released in the background, for up to 2 seconds.
+- `ct` covers only the acquisition. After that the lock is renewed until `DisposeAsync`, so it still protects work that is winding down. Always dispose the handle.
+- `DisposeAsync` never throws and can be called more than once. If NATS cannot be reached within 2 seconds, the lock expires by itself.
+- **Clocks:** the stored expiry is the holder's UTC time, and other instances compare it with their own. Keep hosts on NTP. A contender whose clock runs more than about 2 seconds ahead can take the lock of a holder that is cut off from NATS before that holder sees `LockLost`; one running more than about 10 seconds ahead can take a healthy lock.
+- Callbacks registered on `LockLost` must not throw: it can be cancelled from a timer, where an unhandled exception ends the process.
+- `LockLost` is a signal, not a fence. If overlapping work would corrupt data, also make the write itself conditional.
 
 **Advanced Lock Configuration**:
 
@@ -396,8 +423,8 @@ if (lock1 != null && lock2 != null)
 else
 {
     // Release any acquired locks
-    lock1?.Dispose();
-    lock2?.Dispose();
+    if (lock1 != null) await lock1.DisposeAsync();
+    if (lock2 != null) await lock2.DisposeAsync();
 }
 ```
 
@@ -419,14 +446,14 @@ else
 [NatsConsumer("notifications.all")]
 public async Task<NatsAck> HandleAllNotifications(NatsMsg<Notification> msg, CancellationToken ct)
 {
-    return NatsAck.Success;
+    return new NatsAck(true);
 }
 
 // Queue group - load balanced across group members
 [NatsConsumer("orders.process", _QueueGroupName: "order-workers")]
 public async Task<NatsAck> ProcessOrder(NatsMsg<Order> msg, CancellationToken ct)
 {
-    return NatsAck.Success;
+    return new NatsAck(true);
 }
 ```
 
@@ -494,6 +521,7 @@ Console.WriteLine($"Response: {response.Data}");
 - **`nats_sub_msg_process_milliseconds`**: Histogram tracking message processing time
   - Labels: `fn` (function name), `status` (success/fail), `retryable` (true/false)
   - Automatically generates count, sum, and bucket metrics for quantiles
+- Lag, in-flight, retry and termination metrics: see [Consumer reliability](./ConsumerReliability.md#metrics)
 
 **Quick Example**:
 
@@ -506,7 +534,7 @@ services.AddSingleton<INatsMetricsService, NatsMetricsService>();
 public async Task<NatsAck> ProcessEvent(NatsMsg<Event> msg, CancellationToken ct)
 {
     await ProcessMessage(msg.Data);
-    return NatsAck.Success; // Duration and status automatically recorded
+    return new NatsAck(true); // Duration and status automatically recorded
 }
 ```
 
@@ -669,13 +697,13 @@ await subject.StreamPublish(new EffectTriggered { Id = "123" }, dedupeId: "uniqu
 
 **Client & Connectivity**:
 
-- **`Client.cs`**: Main SDK client for NATS operations and connection management
+- **`Client/CloopsNatsClient*.cs`**: Main SDK client for NATS operations and connection management
 - **`CloopsNatsClient`**: Primary interface for all NATS operations
 - **`CloopsNatsClientOptions.cs`**: Optional timeouts, logger factory and `NatsOpts` escape hatch for `CloopsNatsClient`
 
 **Consumer Framework**:
 
-- **`NatsSubscriptionProcessor.cs`**: Handles consumer registration and message routing (both NATS Core and JetStream)
+- **`NatsSubscriptionProcessor*.cs`**: Handles consumer registration and message routing (both NATS Core and JetStream)
 - **`NatsSubscriptionQueue.cs`**: Queue management for consumer groups and batch processing
 - **`NatsConsumerAttribute.cs`**: Attribute for marking consumer methods with configuration options
 
@@ -689,7 +717,7 @@ await subject.StreamPublish(new EffectTriggered { Id = "123" }, dedupeId: "uniqu
 
 - **`NatsMetricsService.cs`**: Metrics collection using System.Diagnostics.Metrics
 - **`NatsTokenMintingService.cs`**: Programmatic NATS credential generation
-- **`KvDistributedLock.cs`**: Distributed locking using NATS Key-Value stores
+- **`KV/Locking/`**: Distributed locking using NATS Key-Value stores
 - **`SubjectMatcher.cs`**: Efficient subject pattern matching for wildcard subscriptions
 
 **Note**: Subject builders, message schemas, and event definitions are provided by external packages (e.g., `cloops.nats.schema`). The SDK works with any strongly-typed message types.

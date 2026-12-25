@@ -30,6 +30,7 @@ Modern developers expect annotation-based definitions and dependency injection�
 - ✅ **Automatic message validation** - Messages with a `Validate()` method are automatically validated before processing. Invalid messages are never sent to your handlers.
 - 🪝 **Consumer interceptors** - Inspect, replace, or reject messages before handlers run
 - 🧯 **Consumer exception handlers** - Map handler exceptions to a `NatsAck` for consistent JetStream ack/nak and Core request/reply responses, while still logging the original exception and recording the invocation as a failure. A failed `Validate()` is routed the same way (`IsValidationFailure`), so a rejected request can be answered instead of timing out
+- 🔁 **Consumer reliability** - Retry backoff and attempt limits, heartbeats for long handlers, graceful shutdown, lag metrics and distributed tracing. See [Consumer reliability](./docs/ConsumerReliability.md)
 
 > 🎯 **Building microservices?** Check out our [microservices-focused SDK](https://github.com/connectionloops/cloops.microservices) built on top of `cloops.nats` and makes building microservices a breeze!
 

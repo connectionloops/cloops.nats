@@ -7,4 +7,9 @@ internal class KvDistributedLockOptions
     public TimeSpan AcquireRetryBaseDelay { get; init; } = TimeSpan.FromMilliseconds(50);
     public TimeSpan AcquireRetryMaxDelay { get; init; } = TimeSpan.FromMilliseconds(500);
     public string OwnerId { get; init; } = $"{Environment.MachineName}:{Environment.ProcessId}";
+
+    internal static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(2);
+
+    // Leaves room for a second try before the lease ends when a reply is lost (5s by default).
+    internal TimeSpan AttemptTimeout => (LeaseDuration - RenewInterval) / 2;
 }
