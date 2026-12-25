@@ -14,6 +14,9 @@
   - Without it, awaiting an ack only means the ack reached the client's send buffer; a crash or dropped connection right after a handler completes loses the ack and the message is processed again after `AckWait`. Double-ack closes that window at the cost of one extra round trip per message (paid inside the parallel worker pool, so throughput impact is bounded).
   - A handler that sets `AckOpts.DoubleAck` explicitly on its returned `NatsAck` always wins over this default. Set the variable to `false` to restore fire-and-forget acks everywhere.
   - Handlers must stay idempotent either way: double-ack narrows the redelivery window, it does not create exactly-once processing.
+- `NATS_DRAIN_TIMEOUT_SECONDS`
+  - On shutdown, how long running handlers and buffered core messages may take to finish before their cancellation token is cancelled. Default: 20; `0` cancels at once.
+  - Shutdown takes at most 5 seconds more than this. Keep the sum below the host's `ShutdownTimeout` and Kubernetes' `terminationGracePeriodSeconds` (30 seconds each by default). See [Consumer reliability](./ConsumerReliability.md#graceful-shutdown).
 - `NATS_DYNAMIC_CONSUMER_DISCOVERY_TIMEOUT_SECONDS`
   - Per-source budget for `INatsDynamicConsumerSource.GetConsumersAsync`, which runs while consumers are being mapped. Default: 30
   - Subscriptions only start once every source has returned, so a source that hangs stalls *all* consumers - including attribute declared ones - while the pod still reports healthy and ready. On expiry the SDK logs `Critical` and throws `TimeoutException`.

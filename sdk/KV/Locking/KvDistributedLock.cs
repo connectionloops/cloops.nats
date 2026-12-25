@@ -1,135 +1,52 @@
-using System.Text.Json;
 using System.Diagnostics;
 using NATS.Client.KeyValueStore;
 
 namespace CLOOPS.NATS.Locking;
 
-readonly record struct LockDoc(string owner, long expiresAtUnixMs);
-
 /// <summary>
 /// Represents the locker to enable distributed locking functionality
 /// </summary>
-internal sealed class KvDistributedLock : IAsyncDisposable
+internal sealed class KvDistributedLock(INatsKVStore kv, KvDistributedLockOptions? options = null)
 {
-    private readonly KvDistributedLockOptions _opt;
-
-    // Replace these with actual NATS JetStream/KV interfaces from your SDK version.
-    private INatsKVStore _kv = default!;
+    private readonly KvDistributedLockOptions _opt = options ?? new KvDistributedLockOptions();
 
     /// <summary>
-    /// Initializes the locker
+    /// Tries to take the lock until the timeout. Losing a race is contention and is retried; any other failure throws.
     /// </summary>
-    /// <param name="kv">INatsStore kv</param>
-    /// <param name="options">KvDistributedLockOptions options</param>
-    internal KvDistributedLock(INatsKVStore kv, KvDistributedLockOptions? options = null)
+    /// <returns>The handle, or null when the lock stayed taken.</returns>
+    internal async Task<DistributedLockHandle?> TryAcquireAsync(string key, TimeSpan? timeout = null, string? ownerId = null, CancellationToken ct = default)
     {
-        _opt = options ?? new KvDistributedLockOptions();
-        _kv = kv;
-    }
+        var startedAt = Stopwatch.GetTimestamp();
+        var limit = timeout ?? _opt.AcquireRetryMaxDelay * 1.5;
+        var lease = new LockLease(kv, key, ownerId ?? _opt.OwnerId, _opt);
 
-    internal async Task<DistributedLockHandle?> TryAcquireAsync(string resourceId, TimeSpan? _timeout = null, string? _ownerId = null, CancellationToken ct = default)
-    {
-        var sw = Stopwatch.StartNew();
-        var key = resourceId;
-        var timeout = _timeout ?? _opt.AcquireRetryMaxDelay * 1.5;
-        var ownerId = _ownerId ?? _opt.OwnerId;
-
-        while (!ct.IsCancellationRequested && sw.Elapsed < timeout)
+        while (!ct.IsCancellationRequested && Stopwatch.GetElapsedTime(startedAt) < limit)
         {
-            // 1) Read current
-            var res = await _kv.TryGetEntryAsync<LockDoc>(key, cancellationToken: ct); // returns (found:boolean, entry)
-            if (!res.Success)
-            {
-                // 2a) Create brand new (only if absent)
-                var doc = new LockDoc(ownerId, DateTimeOffset.UtcNow.Add(_opt.LeaseDuration).ToUnixTimeMilliseconds());
-                var createdRev = await _kv.CreateAsync(key, doc, cancellationToken: ct); // throws if it can't create
-                var handle = new DistributedLockHandle(this, key, createdRev, ownerId, _opt, ct);
-                return handle;
-            }
-            else
-            {
-                var doc = res.Value.Value;
-                var rev = res.Value.Revision;
-                // 2b) Exists: check expiry
-                var isExpired = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= doc.expiresAtUnixMs;
+            if (await TryTakeAsync(lease, key, ct).ConfigureAwait(false))
+                return new DistributedLockHandle(lease, _opt.RenewInterval);
 
-                if (isExpired)
-                {
-                    // 3) Steal lock by compare and set CAS update
-                    var newDoc = new LockDoc(ownerId, DateTimeOffset.UtcNow.Add(_opt.LeaseDuration).ToUnixTimeMilliseconds());
-                    var newRevision = await _kv.TryUpdateAsync(key, newDoc, rev, cancellationToken: ct);
-                    if (newRevision.Success)
-                    {
-                        var handle = new DistributedLockHandle(this, key, newRevision.Value, ownerId, _opt, ct);
-                        return handle;
-                    }
-                }
-            }
-
-            // Backoff with jitter
-            var delay = Jittered(_opt.AcquireRetryBaseDelay, _opt.AcquireRetryMaxDelay);
-            await Task.Delay(delay, ct);
+            await Task.Delay(Jittered(_opt.AcquireRetryBaseDelay, _opt.AcquireRetryMaxDelay), ct).ConfigureAwait(false);
         }
 
         return null;
     }
 
-    /// <summary>
-    /// Renews the lock
-    /// You have have the latest rev
-    /// </summary>
-    /// <param name="key">lock key</param>
-    /// <param name="currentRev">your current rev</param>
-    /// <param name="ownerId">owner id</param>
-    /// <param name="ct">cancellation token</param>
-    /// <returns></returns>
-    internal async Task<bool> RenewAsync(string key, ulong currentRev, string ownerId, CancellationToken ct)
+    private async Task<bool> TryTakeAsync(LockLease lease, string key, CancellationToken ct)
     {
-        // Extend lease if still ours
-        var res = await _kv.TryGetEntryAsync<LockDoc>(key, currentRev, cancellationToken: ct);
-        if (!res.Success) return false;
-
-        var doc = res.Value.Value;
-        var rev = res.Value.Revision;
-        if (rev != currentRev) return false; // someone changed it
-
-        if (!StringComparer.Ordinal.Equals(doc.owner, ownerId)) return false; // owned by someone else
-
-        var updated = doc with { expiresAtUnixMs = DateTimeOffset.UtcNow.Add(_opt.LeaseDuration).ToUnixTimeMilliseconds() };
-
-        return (await _kv.TryUpdateAsync(key, updated, rev, cancellationToken: ct)).Success;
+        // Without a limit, NATS.Net waits for a lost connection to come back, however long that takes.
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        attempt.CancelAfter(_opt.AttemptTimeout);
+        try
+        {
+            var (revision, doc) = await kv.ReadLockAsync(key, attempt.Token).ConfigureAwait(false);
+            var isFree = doc is null || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= doc.Value.expiresAtUnixMs;
+            return isFree && await lease.TryTakeAsync(revision, attempt.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"NATS did not answer within {_opt.AttemptTimeout} while acquiring lock '{key}'.", e);
+        }
     }
 
-    /// <summary>
-    /// Releases the currently holding lock
-    /// You have to have latest revision
-    /// </summary>
-    /// <param name="key">Lock key</param>
-    /// <param name="currentRev">your current revision</param>
-    /// <param name="ownerId">owner id</param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
-    internal async Task<bool> ReleaseAsync(string key, ulong currentRev, string ownerId, CancellationToken ct)
-    {
-        // Best-effort delete with CAS so we don’t erase someone else’s lock
-        var res = await _kv.TryGetEntryAsync<LockDoc>(key, currentRev, cancellationToken: ct);
-        if (!res.Success) return true; // already gone
-
-        var doc = res.Value.Value;
-        var rev = res.Value.Revision;
-
-        if (rev != currentRev) return true; // moved on, treat as released
-        if (!StringComparer.Ordinal.Equals(doc.owner, ownerId)) return true; // not ours
-        return (await _kv.TryDeleteAsync(key, new NatsKVDeleteOpts { Revision = rev })).Success;
-    }
-
-    private static TimeSpan Jittered(TimeSpan min, TimeSpan max)
-    {
-        var rnd = Random.Shared.NextDouble();
-        var ms = min.TotalMilliseconds + rnd * (max - min).TotalMilliseconds;
-        return TimeSpan.FromMilliseconds(ms);
-    }
-
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
+    private static TimeSpan Jittered(TimeSpan min, TimeSpan max) => min + Random.Shared.NextDouble() * (max - min);
 }

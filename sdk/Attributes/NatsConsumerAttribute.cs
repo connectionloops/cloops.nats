@@ -39,6 +39,28 @@ public class NatsConsumerAttribute : Attribute
     public bool IsDurable { get; init; }
 
     /// <summary>
+    /// Durable consumers only. Failed attempts, counted as server deliveries including the first, after
+    /// which the message is terminated and logged as an error. 0 (default) means no limit here; the
+    /// consumer's own <c>MaxDeliver</c> still applies.
+    /// </summary>
+    public int MaxAttempts { get; init; }
+
+    /// <summary>
+    /// Durable consumers only. Redelivery delay after each failed attempt, for example <c>"1s,5s,30s"</c>
+    /// (units <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c>); the last value repeats. Used when the handler throws,
+    /// or returns a nak without its own <c>NakDelay</c>. Empty (default) keeps the server's timing.
+    /// </summary>
+    public string RetryBackoff { get; init; } = "";
+
+    /// <summary>
+    /// Durable consumers only. How long a running handler may hold its message past the consumer's
+    /// <c>AckWait</c>, for example <c>"10m"</c>. Until then the SDK tells the server work is in progress;
+    /// afterwards the message is redelivered as usual, so a hung handler cannot hold it forever.
+    /// Empty (default) sends no heartbeats.
+    /// </summary>
+    public string HeartbeatFor { get; init; } = "";
+
+    /// <summary>
     /// Initializes a new instance of NatsConsumerAttribute
     /// </summary>
     /// <param name="_subject">The subject to listen to. This value is assigned to the <see cref="Subject"/> property.</param>

@@ -6,7 +6,7 @@ The CLOOPS NATS SDK uses a fully automated CI/CD pipeline for version management
 
 ### Overview
 
-The release process is designed to be hands-off and reliable, automatically handling versioning, building, testing, and publishing whenever code changes are pushed to the main branch. The workflow is implemented using GitHub Actions and runs automatically on every push to `main`.
+The release process is designed to be hands-off and reliable, automatically handling versioning, building, testing, and publishing whenever code changes are pushed to the main branch. The workflow is implemented using GitHub Actions and runs automatically on every push to `main`. Pull requests to `main` run the build job only; they never publish.
 
 ### Release Triggers
 
@@ -45,10 +45,10 @@ The version follows the semantic versioning pattern: `MAJOR.MINOR.PATCH`
 Where:
 
 - **MAJOR**: Defined in workflow env as `MAJOR` (currently `2`)
-- **MINOR**: Defined in workflow env as `MINOR` (currently `0`)
+- **MINOR**: Defined in workflow env as `MINOR` (currently `1`)
 - **PATCH**: Calculated by the build job: the highest existing `v{MAJOR}.{MINOR}.*` tag plus one, or `0` when no tag exists for that `MAJOR.MINOR` yet
 
-**Example**: With `MAJOR=2`, `MINOR=0` and no `v2.0.*` tag, the first release is `2.0.0`, the next `2.0.1`, and so on. Bumping `MINOR` to `1` starts again at `2.1.0`.
+**Example**: With `MAJOR=2`, `MINOR=1` and no `v2.1.*` tag, the first release is `2.1.0`, the next `2.1.1`, and so on. Bumping `MINOR` to `2` starts again at `2.2.0`.
 
 Up to 1.4 the third component was the GitHub Actions run number, which never resets (last 1.x release: `1.4.13`). Runs are serialized (`concurrency` in `ci.yml`) so two quick merges cannot compute the same version, and the publish job reuses the build job's version so package, tag and release always agree.
 
