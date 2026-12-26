@@ -15,6 +15,12 @@ public class NatsSubscriptionQueue
 {
     private readonly Channel<WorkItem> _queue;
 
+    /// <summary>Read side, for the worker loop.</summary>
+    internal ChannelReader<WorkItem> Reader => _queue.Reader;
+
+    /// <summary>Accepts no more work; what is already queued can still be read.</summary>
+    internal void Complete() => _queue.Writer.TryComplete();
+
     /// <summary>
     /// Creates a new <see cref="NatsSubscriptionQueue"/> with a bounded capacity.
     /// </summary>
@@ -139,6 +145,11 @@ public class WorkItemExecutionStatus
     /// Failed execution
     /// </summary>
     public static readonly string FAIL = "fail";
+
+    /// <summary>
+    /// Handed back at shutdown before the handler ran, so not recorded as an execution
+    /// </summary>
+    internal static readonly string NOT_STARTED = "not_started";
 }
 
 

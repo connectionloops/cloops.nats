@@ -16,7 +16,7 @@ Rules for anyone, human or automated, who changes this repository.
 dotnet build sdk/cloops.nats.sdk.csproj
 dotnet test tests/cloops.nats.sdk.Tests/cloops.nats.sdk.Tests.csproj
 # with a JetStream server for the integration tests:
-docker run -d --name nats-it -p 14333:4222 nats:2.11.7-alpine -js
+docker run -d --name nats-it -p 14333:4222 nats:2.14 -js
 NATS_TEST_URL=nats://127.0.0.1:14333 dotnet test tests/cloops.nats.sdk.Tests/cloops.nats.sdk.Tests.csproj
 ```
 

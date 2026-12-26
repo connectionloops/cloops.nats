@@ -36,6 +36,7 @@ internal sealed class NatsConsumerInvocationPlan
         HandlerType = handlerType;
         HandlerMethod = handlerMethod;
         HandlerName = handlerMethod.Name;
+        ActivityName = $"{matchedSubject} process";
         Invoke = CompileInvoker(handlerMethod, handlerInstance);
     }
 
@@ -63,6 +64,21 @@ internal sealed class NatsConsumerInvocationPlan
     /// The handler method name, cached for metrics tagging.
     /// </summary>
     internal string HandlerName { get; }
+
+    /// <summary>
+    /// The trace span name, cached so it costs nothing per message.
+    /// </summary>
+    internal string ActivityName { get; }
+
+    /// <summary>
+    /// The consumer's retry policy, or <c>null</c> when it declares none.
+    /// </summary>
+    internal NatsRetryPolicy? Retry { get; init; }
+
+    /// <summary>
+    /// How long a running handler is kept alive with heartbeats; zero means none.
+    /// </summary>
+    internal TimeSpan HeartbeatFor { get; init; }
 
     /// <summary>
     /// Calls the handler with a boxed <c>NatsMsg&lt;T&gt;</c>.

@@ -117,10 +117,10 @@ nats subscribe "CP.cloudpathology_deesha.EffectTriggered" \
 
 ### JetStream Integration Tests
 
-`JetStreamIntegrationTests` run against a real JetStream server and are skipped unless `NATS_TEST_URL` is set. CI uses `nats:2.11.7-alpine`:
+`JetStreamIntegrationTests` run against a real JetStream server and are skipped unless `NATS_TEST_URL` is set. CI uses `nats:2.14`:
 
 ```bash
-docker run -d --name nats-it -p 14333:4222 nats:2.11.7-alpine -js
+docker run -d --name nats-it -p 14333:4222 nats:2.14 -js
 NATS_TEST_URL=nats://127.0.0.1:14333 dotnet test tests/cloops.nats.sdk.Tests/cloops.nats.sdk.Tests.csproj
 ```
 

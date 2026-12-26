@@ -94,7 +94,7 @@ public class NatsSubscriptionProcessorConfigTests
 
         Assert.False(processor.DoubleAckByDefault);
         Assert.Null(processor.EffectiveAckOpts(null));
-        Assert.Null(processor.EffectiveAckOpts(new AckOpts()).Value.DoubleAck);
+        Assert.Null(processor.EffectiveAckOpts(new AckOpts())!.Value.DoubleAck);
     }
 
     [Fact]

@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 # Runs are serialized so two quick merges cannot compute the same version (see "Calculate package version").
 concurrency:
@@ -14,7 +20,7 @@ env:
   PROJECT: sdk/cloops.nats.sdk.csproj
   BUILD_CONFIGURATION: Release
   MAJOR: 2
-  MINOR: 0
+  MINOR: 1
 
 jobs:
   build:
@@ -58,7 +64,7 @@ jobs:
       # JetStream server for the integration tests (JetStreamIntegrationTests); they are skipped when NATS_TEST_URL is unset.
       - name: Start NATS server with JetStream
         run: |
-          docker run -d --name nats-it -p 14333:4222 -p 18222:8222 nats:2.11.7-alpine -js -m 8222
+          docker run -d --name nats-it -p 14333:4222 -p 18222:8222 nats:2.14 -js -m 8222
           curl --silent --show-error --fail --retry 15 --retry-delay 1 --retry-connrefused "http://127.0.0.1:18222/healthz?js-enabled-only=true"
 
       - name: Run tests
@@ -77,6 +83,7 @@ jobs:
   publish:
     name: Publish to NuGet
     runs-on: ubuntu-latest
+    # Needs a green build job, so failing tests block it. Pull requests never publish.
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     # Must match the Trusted Publishing policy on nuget.org (repo, workflow file, environment).

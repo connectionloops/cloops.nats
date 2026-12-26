@@ -4,6 +4,8 @@ Every change to cloops.nats gets an entry here, newest first. Each row in the in
 
 | Date | Change |
 | ---- | ------ |
+| 2026-12-24 | [Consumer retries, heartbeats, graceful shutdown, metrics and tracing (v2.1.0)](#2026-12-24--consumer-retries-heartbeats-graceful-shutdown-metrics-and-tracing-v210) |
+| 2026-12-24 | [Distributed locks stay held, and LockLost (v2.1.0)](#2026-12-24--distributed-locks-stay-held-and-locklost-v210) |
 | 2026-10-11 | [Upgrade to NATS.Net 3.3.0 (v2.0.0)](#2026-10-11--upgrade-to-natsnet-330-v200) |
 | 2026-10-11 | [Configurable client timeouts, logger factory and NatsOpts hook (v1.4.13)](#2026-10-11--configurable-client-timeouts-logger-factory-and-natsopts-hook-v1413) |
 | 2026-09-13 | [Payload validation failures reach the exception handlers (v1.3.12)](#2026-09-13--payload-validation-failures-reach-the-exception-handlers-v1312) |
@@ -14,6 +16,30 @@ Every change to cloops.nats gets an entry here, newest first. Each row in the in
 | 2026-07-08 | [Consumer interceptors (v1.1.7)](#2026-07-08--consumer-interceptors-v117) |
 | 2025-12-14 | [Schema example and GitHub package metadata (v1.1.6)](#2025-12-14--schema-example-and-github-package-metadata-v116) |
 | 2025-12-14 | [Automatic message validation (v1.1.4, v1.1.5)](#2025-12-14--automatic-message-validation-v114-v115) |
+
+## 2026-12-24 — Consumer retries, heartbeats, graceful shutdown, metrics and tracing (v2.1.0)
+
+- **Retries:** new `MaxAttempts` and `RetryBackoff` on `NatsConsumerAttribute` and `NatsDynamicConsumer`. A throwing or nak'ing durable handler is retried with backoff, then terminated with an error log. Unset, behaviour is unchanged. Decisions by interceptors, exception handlers and the handler itself win.
+- **Long handlers:** new opt-in `HeartbeatFor` extends the ack deadline while a handler runs, up to the given time, so slow handlers are not redelivered and hung ones still are. Consumers with `HeartbeatFor` or `MaxAttempts` only fetch as many messages as they have free workers, so a waiting message neither expires nor uses up an attempt. After a reconnect they start a new request, so no more messages arrive than were asked for and none is dropped.
+- **Shutdown (changed default):** handlers used to see their token cancelled at once, acks of handlers finishing during shutdown were lost, and shutdown hung when the internal queue was full. Now running handlers and buffered core messages get up to `NATS_DRAIN_TIMEOUT_SECONDS` (default 20), JetStream messages not yet started are nak'd, and acks are flushed. Shutdown ends within 5 seconds of the drain period, even without a connection. Set it to `0` to cancel at once.
+- **Metrics:** new `nats_consumer_pending`, `nats_consumer_in_flight`, `nats_consumer_retries` and `nats_consumer_terminations` on the `NatsMetrics` meter. The new `INatsMetricsService` members have default implementations, so existing implementations keep compiling.
+- **Tracing:** handlers run in a span of the publisher's trace. Listen to the `NATS.Net` activity source; without a listener nothing is created.
+- **CI:** pull requests to `main` run the build and tests; only pushes to `main` publish. Integration tests use `nats:2.14`.
+- **Internal:** `Client.cs` and `NatsSubscriptionProcessor.cs` are split into small files; no public type moved namespace. Integration tests cover every item above against a real JetStream server.
+- **Docs:** new `docs/ConsumerReliability.md`; samples no longer use the non-existent `NatsAck.Success` / `NatsAck.Fail`.
+- **Version:** `MINOR` 0 -> 1; expected 2.1.0. No breaking API change.
+
+## 2026-12-24 — Distributed locks stay held, and LockLost (v2.1.0)
+
+- **Fixed, critical:** a lock was lost about 30 seconds after it was acquired, while still held. Each renewal created a new KV revision but the handle kept the old one, so the second renewal failed silently and `DisposeAsync` no longer released the lock.
+- **New:** `DistributedLockHandle.LockLost`, a `CancellationToken` cancelled when the lock is taken or deleted by someone else, or 2 seconds before the lease ends without a successful renewal. Link protected work to it.
+- **Renewal:** timeouts and disconnects are retried until the lease can no longer be guaranteed. A renewal that was applied but whose reply was lost is recognised as ours.
+- **Release:** `DisposeAsync` waits for renewal to stop, then releases the latest revision once. It can be called repeatedly and no longer throws when NATS is unreachable. An acquisition that fails or is cancelled after its write was sent is released in the background instead of blocking the key for a whole lease.
+- **Contention:** losing the race to create a lock is retried until the timeout and then returns `null`, instead of throwing `NatsKVCreateException`. Real failures still throw; acquiring while disconnected now throws after about 5 seconds (`TimeoutException` or `NatsNoReplyException`) instead of waiting for the connection to return.
+- **Changed behaviour:** cancelling the token passed to `AcquireDistributedLockAsync` no longer stops renewal. The lock is held until the handle is disposed, so a handle that is never disposed keeps its lock until the process exits.
+- **Compatibility:** the API change is additive. The stored document gains a `leaseId`, unique per acquisition, which older clients ignore, so both versions can run side by side. Services still on an older version keep the bug until they upgrade.
+- **Tests:** new integration tests in `tests/cloops.nats.sdk.Tests/KV/Locking` cover long holds, races, theft, outages, lost replies and the old document format.
+- **Version:** new feature, so CI `MINOR` 0 -> 1; expected as 2.1.0.
 
 ## 2026-10-11 — Upgrade to NATS.Net 3.3.0 (v2.0.0)
 
