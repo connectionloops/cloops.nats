@@ -9,9 +9,8 @@ namespace CLOOPS.NATS;
 /// This is observability only. Retry budgets and dead-letter behaviour are owned by the stream and
 /// consumer configuration in the control plane; nothing here lets an application change them.
 /// Note that <c>MaxDeliver</c> is not carried on the message, so "is this the final attempt" cannot
-/// be derived from <see cref="NumDelivered"/> alone. Use JetStream's
-/// <c>$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES</c> advisory for terminal escalation instead of
-/// hard-coding the limit in application code.
+/// be derived from <see cref="NumDelivered"/> alone. To keep messages that failed for good, set the
+/// consumer's <c>DeadLetter</c> instead of hard-coding the limit in application code.
 /// </remarks>
 /// <param name="NumDelivered">How many times this message has been delivered, starting at 1.</param>
 /// <param name="NumPending">Messages still pending for the consumer.</param>

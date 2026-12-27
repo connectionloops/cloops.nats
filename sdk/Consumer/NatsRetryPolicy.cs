@@ -10,7 +10,7 @@ namespace CLOOPS.NATS;
 /// </summary>
 internal sealed class NatsRetryPolicy
 {
-    private static readonly NatsAck Terminate = new(false, _shouldRetryDelivery: false);
+    internal static readonly NatsAck Terminate = new(false, _shouldRetryDelivery: false);
 
     private readonly ulong maxAttempts;
     private readonly TimeSpan[] backoff;
@@ -23,6 +23,12 @@ internal sealed class NatsRetryPolicy
 
     /// <summary>True when deliveries are counted against <c>MaxAttempts</c>.</summary>
     internal bool LimitsAttempts => maxAttempts > 0;
+
+    /// <summary>The attempt after which the message is terminated; zero means no limit.</summary>
+    internal ulong MaxAttempts => maxAttempts;
+
+    /// <summary>The backoff value that repeats, or <c>null</c> without a backoff.</summary>
+    internal TimeSpan? LastDelay => backoff.Length > 0 ? backoff[^1] : null;
 
     /// <summary>
     /// Reads the policy a consumer declares, or returns <c>null</c> when it declares none.
@@ -57,6 +63,23 @@ internal sealed class NatsRetryPolicy
     }
 
     /// <summary>
+    /// Reads the consumer's dead-letter subject, or returns <c>null</c> when it has none.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The subject is invalid, or set on a core consumer.</exception>
+    internal static string? DeadLetterFrom(NatsConsumerAttribute consumer)
+    {
+        if (string.IsNullOrWhiteSpace(consumer.DeadLetter))
+            return null;
+
+        EnsureDurable(consumer);
+        if (consumer.DeadLetter.Any(c => c is '*' or '>' || char.IsWhiteSpace(c)))
+            throw new InvalidOperationException($"DeadLetter '{consumer.DeadLetter}' for subject {consumer.Subject} must be a single subject, without wildcards or spaces.");
+        if (new NatsSubjectMatcher([consumer.Subject]).Match(consumer.DeadLetter) is not null)
+            throw new InvalidOperationException($"DeadLetter '{consumer.DeadLetter}' matches the consumer's own subject {consumer.Subject}, so its dead letters would come back to it.");
+        return consumer.DeadLetter;
+    }
+
+    /// <summary>
     /// Returns the ack for a failed attempt.
     /// </summary>
     /// <param name="nak">The handler's nak, or <c>null</c> when it threw.</param>
@@ -78,7 +101,7 @@ internal sealed class NatsRetryPolicy
     {
         if (!consumer.IsDurable)
             throw new InvalidOperationException(
-                $"MaxAttempts, RetryBackoff and HeartbeatFor need a durable consumer id; subject {consumer.Subject} is a core subscription, which has no redelivery.");
+                $"MaxAttempts, RetryBackoff, HeartbeatFor and DeadLetter need a durable consumer id; subject {consumer.Subject} is a core subscription, which has no acks or redelivery.");
     }
 
     private static TimeSpan ParseDuration(string text, string subject)

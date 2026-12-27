@@ -7,6 +7,8 @@ Welcome to the comprehensive documentation for the CLOOPS NATS SDK. This guide w
 - **[🚀 Local Development Setup](./LocalSetup.md)** - Set up your development environment with NATS server and CLI tools
 - **[⚡ Current SDK Functionality](./CurrentFunctionality.md)** - Overview of available features and capabilities
 - **[⚡ Environment Variables](./EnvironmentVariables.md)** - Overview of available features and capabilities
+- **[🔁 Consumer Reliability](./ConsumerReliability.md)** - Retries, long handlers, shutdown, metrics and tracing
+- **[📮 Dead Letters](./DeadLetters.md)** - Keep messages that failed for good, and replay them
 - **[🚢 Release Process](./ReleaseProcess.md)** - Versioning and NuGet publishing workflow
 
 ## 🤝 Contributing

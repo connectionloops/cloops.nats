@@ -45,7 +45,7 @@ The version follows the semantic versioning pattern: `MAJOR.MINOR.PATCH`
 Where:
 
 - **MAJOR**: Defined in workflow env as `MAJOR` (currently `2`)
-- **MINOR**: Defined in workflow env as `MINOR` (currently `1`)
+- **MINOR**: Defined in workflow env as `MINOR` (see `ci.yml` for the current value)
 - **PATCH**: Calculated by the build job: the highest existing `v{MAJOR}.{MINOR}.*` tag plus one, or `0` when no tag exists for that `MAJOR.MINOR` yet
 
 **Example**: With `MAJOR=2`, `MINOR=1` and no `v2.1.*` tag, the first release is `2.1.0`, the next `2.1.1`, and so on. Bumping `MINOR` to `2` starts again at `2.2.0`.

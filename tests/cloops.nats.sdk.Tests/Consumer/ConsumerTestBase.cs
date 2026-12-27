@@ -17,8 +17,9 @@ public abstract class ConsumerTestBase : IAsyncLifetime
     protected static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
     private readonly CancellationTokenSource stop = new();
-    private readonly string stream = $"CLOOPS_IT_{Guid.NewGuid():N}";
     private ServiceProvider? services;
+
+    protected string Stream { get; } = $"CLOOPS_IT_{Guid.NewGuid():N}";
 
     protected string Subject { get; } = $"cloops-it.{Guid.NewGuid():N}";
 
@@ -29,7 +30,7 @@ public abstract class ConsumerTestBase : IAsyncLifetime
     /// <summary>The <c>MapConsumers</c> call; completes when shutdown has drained.</summary>
     protected Task Running { get; private set; } = Task.CompletedTask;
 
-    public async Task InitializeAsync()
+    public virtual async Task InitializeAsync()
     {
         if (Environment.GetEnvironmentVariable(JetStreamFactAttribute.UrlVariable) is not { Length: > 0 } url)
             return;
@@ -38,7 +39,7 @@ public abstract class ConsumerTestBase : IAsyncLifetime
         await Client.ConnectAsync();
     }
 
-    public async Task DisposeAsync()
+    public virtual async Task DisposeAsync()
     {
         if (Client is null)
             return;
@@ -46,7 +47,7 @@ public abstract class ConsumerTestBase : IAsyncLifetime
         await StopAsync();
         try
         {
-            await Client.JsContext.DeleteStreamAsync(stream);
+            await Client.JsContext.DeleteStreamAsync(Stream);
         }
         catch (NatsJSApiException)
         {
@@ -60,9 +61,9 @@ public abstract class ConsumerTestBase : IAsyncLifetime
 
     protected async Task CreateConsumerAsync(TimeSpan ackWait, int maxDeliver = -1)
     {
-        await Client.JsContext.CreateStreamAsync(new StreamConfig(stream, [Subject]));
+        await Client.JsContext.CreateStreamAsync(new StreamConfig(Stream, [Subject]));
         await Client.JsContext.CreateOrUpdateConsumerAsync(
-            stream,
+            Stream,
             new ConsumerConfig(ConsumerId) { AckWait = ackWait, MaxDeliver = maxDeliver, AckPolicy = ConsumerConfigAckPolicy.Explicit });
     }
 
@@ -105,7 +106,7 @@ public abstract class ConsumerTestBase : IAsyncLifetime
     protected void SignalStop() => stop.Cancel();
 
     protected async Task<ConsumerInfo> InfoAsync()
-        => (await Client.JsContext.GetConsumerAsync(stream, ConsumerId)).Info;
+        => (await Client.JsContext.GetConsumerAsync(Stream, ConsumerId)).Info;
 
     protected static async Task UntilAsync(Func<Task<bool>> condition)
     {

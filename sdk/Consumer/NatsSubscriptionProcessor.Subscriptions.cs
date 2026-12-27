@@ -10,7 +10,7 @@ internal partial class NatsSubscriptionProcessor
     /// Finds the first (and by policy, only) stream that captures the given subject and returns its name.
     /// Throws if no stream matches.
     /// </summary>
-    private static async Task<string> GetMatchingFirstStreamNameAsync(
+    internal static async Task<string> GetMatchingFirstStreamNameAsync(
         INatsJSContext js,
         string subject,
         CancellationToken ct)
@@ -58,6 +58,10 @@ internal partial class NatsSubscriptionProcessor
         var ackWait = consumer.Info.Config.AckWait;
         if (ackWait > TimeSpan.Zero && plans.Values.Any(plan => plan.HeartbeatFor > TimeSpan.Zero))
             heartbeat = new NatsAckHeartbeat(ackWait, logger);
+
+        durable = consumer;
+        replayPrefix = NatsDeadLetterHeaders.ReplayPrefix(consumer.Info.StreamName, consumerId);
+        await CheckDeadLettersAsync(consumer.Info.Config.MaxDeliver, ct).ConfigureAwait(false);
 
         Volatile.Write(ref pendingMessages, (long)consumer.Info.NumPending);
         return consumer;

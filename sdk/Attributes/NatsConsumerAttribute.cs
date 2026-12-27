@@ -61,6 +61,13 @@ public class NatsConsumerAttribute : Attribute
     public string HeartbeatFor { get; init; } = "";
 
     /// <summary>
+    /// Durable consumers only. JetStream subject, for example <c>"dlq.billing"</c>, that receives a message,
+    /// with the error in its headers, before it is terminated for good. The message is kept and retried
+    /// while no stream stores it. Empty (default) means no dead letters. See <c>NatsDeadLetterQueue</c>.
+    /// </summary>
+    public string DeadLetter { get; init; } = "";
+
+    /// <summary>
     /// Initializes a new instance of NatsConsumerAttribute
     /// </summary>
     /// <param name="_subject">The subject to listen to. This value is assigned to the <see cref="Subject"/> property.</param>

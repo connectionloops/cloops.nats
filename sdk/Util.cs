@@ -78,16 +78,18 @@ public class BaseNatsUtil
     /// </summary>
     /// <param name="originalMsg">The original JetStream NATS message</param>
     /// <param name="payloadType">The type of the payload</param>
+    /// <param name="subject">The subject the handler sees</param>
+    /// <param name="headers">The headers the handler sees</param>
     /// <returns>Typed NATS message instance</returns>
-    internal static object CreateTypedMsgWrapper(INatsJSMsg<byte[]> originalMsg, Type payloadType)
+    internal static object CreateTypedMsgWrapper(INatsJSMsg<byte[]> originalMsg, Type payloadType, string subject, NatsHeaders? headers)
     {
         var payload = Deserialize(originalMsg.Data, payloadType);
 
         return NatsMsgAccessor.GetFactory(payloadType)(
-            originalMsg.Subject,
+            subject,
             originalMsg.ReplyTo,
             originalMsg.Size,
-            originalMsg.Headers,
+            headers,
             payload,
             originalMsg.Connection,
             default);  // flags - JetStream doesn't have this

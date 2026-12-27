@@ -20,7 +20,7 @@ When the handler throws, or returns `new NatsAck(false)` without a `NakDelay`:
 | Option | Effect |
 | --- | --- |
 | `RetryBackoff` | The message is nak'd with the delay for that attempt; the last value repeats |
-| `MaxAttempts` | On that attempt the message is terminated and logged at `Error`. There is no dead-letter queue: the message is not delivered again |
+| `MaxAttempts` | On that attempt the message is terminated and logged at `Error`. It is not delivered again; set [`DeadLetter`](./DeadLetters.md) to keep it |
 | neither | A throw waits for the consumer's `AckWait`; a nak is redelivered at once |
 
 - These always win over the policy: an interceptor's reject, any ack from an exception handler, and a handler's own `NakDelay` or terminate.
@@ -41,7 +41,7 @@ It is opt-in, and limited to the time you give, because a heartbeat also keeps t
 
 ## One message per free worker
 
-A consumer normally reads ahead of its workers. With `HeartbeatFor` or `MaxAttempts` it only asks the server for as many messages as it has free workers (`NATS_CONSUMER_MAX_DOP`). No message then waits in memory past its `AckWait`, or uses up an attempt without having run.
+A consumer normally reads ahead of its workers. With `HeartbeatFor`, `MaxAttempts` or `DeadLetter` it only asks the server for as many messages as it has free workers (`NATS_CONSUMER_MAX_DOP`). No message then waits in memory past its `AckWait`, or uses up an attempt without having run.
 
 The price is a round trip per batch. With handlers that do nothing, throughput on a local server fell by almost half; with 5 ms handlers, by about 15%. Expect more with a distant server and very fast handlers. Other consumers are not affected.
 
@@ -76,6 +76,7 @@ On the `NatsMetrics` meter, when `INatsMetricsService` is registered:
 | `nats_consumer_in_flight` | Gauge | `consumer` |
 | `nats_consumer_retries` | Counter | `consumer`, `fn` |
 | `nats_consumer_terminations` | Counter | `consumer`, `fn` |
+| `nats_consumer_dead_letters` | Counter | `consumer`, `fn` |
 
 `nats_consumer_pending` is the lag reported with the last message received, so it does not move while a consumer receives nothing. No label contains a message's subject or any payload value.
 
