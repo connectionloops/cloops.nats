@@ -84,6 +84,9 @@ public sealed class NatsDynamicConsumer
     /// <inheritdoc cref="NatsConsumerAttribute.HeartbeatFor"/>
     public string HeartbeatFor { get; init; } = "";
 
+    /// <inheritdoc cref="NatsConsumerAttribute.DeadLetter"/>
+    public string DeadLetter { get; init; } = "";
+
     /// <summary>
     /// The equivalent consumer attribute. Registration goes through exactly the same code path
     /// as attribute discovered consumers.
@@ -93,6 +96,7 @@ public sealed class NatsDynamicConsumer
         MaxAttempts = MaxAttempts,
         RetryBackoff = RetryBackoff,
         HeartbeatFor = HeartbeatFor,
+        DeadLetter = DeadLetter,
     };
 
     /// <summary>

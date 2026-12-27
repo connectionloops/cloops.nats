@@ -91,6 +91,9 @@ internal static class NatsConsumerHandlerInvoker
             isValidationFailure: true,
             ct).ConfigureAwait(false);
 
+        if (ack is null && plan.DeadLetter is not null)
+            return new NatsAck(NatsRetryPolicy.Terminate, exception, plan.HandlerType); // logged with its dead letter
+
         if (ack is null)
         {
             // Unchanged behaviour: the message is discarded. Kept at Error, with the same wording,

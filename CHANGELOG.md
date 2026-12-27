@@ -4,6 +4,7 @@ Every change to cloops.nats gets an entry here, newest first. Each row in the in
 
 | Date | Change |
 | ---- | ------ |
+| 2026-12-26 | [Dead-letter queue and replay (v2.2.0)](#2026-12-26--dead-letter-queue-and-replay-v220) |
 | 2026-12-24 | [Consumer retries, heartbeats, graceful shutdown, metrics and tracing (v2.1.0)](#2026-12-24--consumer-retries-heartbeats-graceful-shutdown-metrics-and-tracing-v210) |
 | 2026-12-24 | [Distributed locks stay held, and LockLost (v2.1.0)](#2026-12-24--distributed-locks-stay-held-and-locklost-v210) |
 | 2026-10-11 | [Upgrade to NATS.Net 3.3.0 (v2.0.0)](#2026-10-11--upgrade-to-natsnet-330-v200) |
@@ -16,6 +17,19 @@ Every change to cloops.nats gets an entry here, newest first. Each row in the in
 | 2026-07-08 | [Consumer interceptors (v1.1.7)](#2026-07-08--consumer-interceptors-v117) |
 | 2025-12-14 | [Schema example and GitHub package metadata (v1.1.6)](#2025-12-14--schema-example-and-github-package-metadata-v116) |
 | 2025-12-14 | [Automatic message validation (v1.1.4, v1.1.5)](#2025-12-14--automatic-message-validation-v114-v115) |
+
+## 2026-12-26 — Dead-letter queue and replay (v2.2.0)
+
+- **New:** `DeadLetter` on `NatsConsumerAttribute` and `NatsDynamicConsumer` names a JetStream subject. Before the SDK terminates a message for good, it stores the original payload and headers there, with the origin and the error in `Cloops-Dlq-*` headers. It terminates only after the stream has confirmed.
+- **Which endings:** attempts used up (`MaxAttempts`, or the server's `MaxDeliver`), a payload that is invalid or cannot be deserialized, and a terminate by the handler, an exception handler or an interceptor.
+- **Nothing is lost:** when the dead letter cannot be stored, the message is not terminated. It is logged at `Critical` and redelivered after a delay, and healthy messages go on. Setup problems (no stream, a `MaxDeliver` that leaves no room) are logged at startup.
+- **Replay:** new `NatsDeadLetterQueue` lists, replays and deletes dead letters. A replay goes to `replay.<stream>.<consumer>.<id>`, so only the consumer that failed receives it. This needs `replay.<stream>.>` on the stream and `replay.<stream>.<consumer>.*` in the consumer's filter; without it a replay is refused and nothing is sent.
+- **Stable id:** new `msg.GetStableId()` returns an id that survives redelivery and replay, for idempotent handlers.
+- **Metric:** new counter `nats_consumer_dead_letters`. The new `INatsMetricsService` member has a default implementation, so existing implementations keep compiling.
+- **Defaults:** nothing changes for consumers that do not set `DeadLetter`. Those that do fetch one message per free worker, like `MaxAttempts`.
+- **Tests:** `tests/cloops.nats.sdk.Tests/DeadLetters` covers every ending, outages, a crash between store and terminate, and replays, against a real JetStream server.
+- **Docs:** new `docs/DeadLetters.md`.
+- **Version:** `MINOR` 1 -> 2; expected 2.2.0. No breaking API change.
 
 ## 2026-12-24 — Consumer retries, heartbeats, graceful shutdown, metrics and tracing (v2.1.0)
 

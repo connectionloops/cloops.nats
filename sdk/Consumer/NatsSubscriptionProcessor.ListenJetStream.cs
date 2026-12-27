@@ -18,7 +18,7 @@ internal partial class NatsSubscriptionProcessor
 
     private async Task ListenJetStreamAsync(CancellationToken ct, CancellationToken handlerToken)
     {
-        fetchesPerWorker = plans.Values.Any(plan => plan.HeartbeatFor > TimeSpan.Zero || plan.Retry is { LimitsAttempts: true });
+        fetchesPerWorker = plans.Values.Any(plan => plan.HeartbeatFor > TimeSpan.Zero || plan.DeadLetter is not null || plan.Retry is { LimitsAttempts: true });
 
         var consumer = await GetJsConsumerAsync(ct).ConfigureAwait(false);
         await (fetchesPerWorker ? FetchAsync(consumer, ct, handlerToken) : ConsumeAsync(consumer, ct, handlerToken)).ConfigureAwait(false);
@@ -160,7 +160,15 @@ internal partial class NatsSubscriptionProcessor
     /// </summary>
     private async ValueTask<WorkItem?> TryPrepareAsync(INatsJSMsg<byte[]> m, CancellationToken handlerToken)
     {
-        var subject = subjectMatcher?.Match(m.Subject);
+        if (IsReplayForAnother(m))
+        {
+            await m.AckAsync(EffectiveAckOpts(null), ackToken).ConfigureAwait(false);
+            return null;
+        }
+
+        // A replayed dead letter is handled as the message it was.
+        var original = m.Subject.StartsWith(replayPrefix!, StringComparison.Ordinal) ? m.Headers?[NatsDeadLetterHeaders.Subject].ToString() : m.Subject;
+        var subject = subjectMatcher?.Match(original);
         if (subject is null)
         {
             // Leave the message unacked so JetStream redelivers it and the stream's own
@@ -175,10 +183,14 @@ internal partial class NatsSubscriptionProcessor
         var plan = plans[subject];
         try
         {
-            return await PrepareAsync(m, plan, handlerToken).ConfigureAwait(false);
+            return await PrepareAsync(m, original!, plan, handlerToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
+            // An interceptor threw: a failed attempt like any other.
+            if (plan.DeadLetter is not null && AttemptsUsedUp(plan, NatsConsumerJetStreamMetadata.From(m)))
+                return DeadLetterItem(m, plan, NatsDeadLetterCause.From(ex));
+
             LogSkipped(ex, m.Subject, plan, m.Data);
             return null;
         }

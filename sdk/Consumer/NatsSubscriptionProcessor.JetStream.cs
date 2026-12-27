@@ -12,18 +12,37 @@ internal partial class NatsSubscriptionProcessor
     /// <summary>
     /// Runs the interceptors and returns the handler invocation, or <c>null</c> when they rejected the message.
     /// </summary>
-    private async ValueTask<WorkItem?> PrepareAsync(INatsJSMsg<byte[]> rawMsg, NatsConsumerInvocationPlan plan, CancellationToken ct)
+    /// <param name="rawMsg">The message as delivered.</param>
+    /// <param name="subject">The subject it was first published on, which differs for a replay.</param>
+    /// <param name="plan">The handler to invoke.</param>
+    /// <param name="ct">Cancelled when the drain period is over.</param>
+    private async ValueTask<WorkItem?> PrepareAsync(INatsJSMsg<byte[]> rawMsg, string subject, NatsConsumerInvocationPlan plan, CancellationToken ct)
     {
         var jetStream = NatsConsumerJetStreamMetadata.From(rawMsg);
         if (jetStream is { } metadata)
             Volatile.Write(ref pendingMessages, (long)metadata.NumPending);
 
-        var msgObject = BaseNatsUtil.CreateTypedMsgWrapper(rawMsg, plan.PayloadType);
+        var headers = ReferenceEquals(subject, rawMsg.Subject) ? rawMsg.Headers : NatsDeadLetterHeaders.Restore(rawMsg.Headers!);
+        object msgObject;
+        try
+        {
+            if (plan.DeadLetter is not null)
+                rawMsg.EnsureSuccess(); // the handler must not take a payload that was not read for an empty one
+            msgObject = BaseNatsUtil.CreateTypedMsgWrapper(rawMsg, plan.PayloadType, subject, headers);
+        }
+        catch (Exception ex) when (plan.DeadLetter is not null)
+        {
+            return DeadLetterItem(rawMsg, plan, NatsDeadLetterCause.From(ex)); // redelivery does not make it readable
+        }
+
         var interception = await ExecuteConsumerInterceptorsAsync(plan, msgObject, rawMsg.Data, jetStream, ct).ConfigureAwait(false);
         if (!interception.result.ShouldContinue)
         {
             // Optional Reply is ignored here: JetStream rejects only affect delivery.
             LogRejectedMessage(plan.MatchedSubject, interception.result);
+            if (plan.DeadLetter is not null && (!interception.result.ShouldRetryDelivery || IsLastDelivery(plan, jetStream)))
+                return DeadLetterItem(rawMsg, plan, new("InterceptorReject", interception.result.Reason));
+
             await (interception.result.ShouldRetryDelivery ? NakAsync(rawMsg, plan, null) : TerminateAsync(rawMsg, plan, null)).ConfigureAwait(false);
             return null;
         }
@@ -46,20 +65,26 @@ internal partial class NatsSubscriptionProcessor
 
         using var activity = rawMsg.StartActivity(plan.ActivityName);
         NatsAck? ack;
+        Exception? error = null;
         try
         {
             using var beat = plan.HeartbeatFor > TimeSpan.Zero ? heartbeat?.Track(rawMsg, plan.HeartbeatFor) : null;
             ack = await InvokeAsync(activity, plan, msgObject, rawMsg.Data, jetStream, token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (plan.Retry is not null && !token.IsCancellationRequested)
+        catch (Exception ex) when ((plan.Retry is not null && !token.IsCancellationRequested) || IsLastDelivery(plan, jetStream))
         {
-            ack = ApplyRetryPolicy(plan.Retry, plan, jetStream, null, ex);
+            error = ex;
+            ack = IsLastDelivery(plan, jetStream) ? NatsRetryPolicy.Terminate : ApplyRetryPolicy(plan.Retry!, plan, jetStream, null, ex);
             if (ack is null)
                 throw;
         }
 
+        var returned = ack;
+        if (ack is { IsAcknowledged: false, ShouldRetryDelivery: true } && IsLastDelivery(plan, jetStream))
+            ack = NatsRetryPolicy.Terminate;
+
         // A delay chosen by the handler, and any ack from an exception handler, is final.
-        if (plan.Retry is not null
+        else if (plan.Retry is not null
             && ack is { IsAcknowledged: false, ShouldRetryDelivery: true, IsExceptionMapped: false, Opts: null or { NakDelay: null } })
         {
             ack = ApplyRetryPolicy(plan.Retry, plan, jetStream, ack, null);
@@ -79,8 +104,12 @@ internal partial class NatsSubscriptionProcessor
             default:
                 // Null: validation failed and no exception handler claimed it. The invoker logged it,
                 // and redelivering a payload that cannot become valid only burns the consumer.
-                await TerminateAsync(rawMsg, plan, ack?.Opts).ConfigureAwait(false);
-                return (WorkItemExecutionStatus.FAIL, false);
+                error ??= returned?.MappedException;
+                var cause = error is not null
+                    ? NatsDeadLetterCause.From(error)
+                    : new(returned?.ShouldRetryDelivery == true ? "HandlerNak" : "HandlerTerminate", returned?.Opts?.TerminateReason);
+                var ended = await EndAsync(rawMsg, plan, ack?.Opts, cause).ConfigureAwait(false);
+                return (WorkItemExecutionStatus.FAIL, !ended);
         }
     }
 
@@ -91,6 +120,9 @@ internal partial class NatsSubscriptionProcessor
         var ack = retry.Next(nak, attempt);
         if (ack is { ShouldRetryDelivery: false })
         {
+            if (plan.DeadLetter is not null)
+                return ack; // logged with its dead letter
+
             logger.LogError(ex, "Terminating message {StreamSequence} of stream {Stream} on subject {Subject} after {Attempts} attempts (consumer id {consumerId})",
                 jetStream?.StreamSequence, jetStream?.Stream, plan.MatchedSubject, attempt, consumerId);
         }

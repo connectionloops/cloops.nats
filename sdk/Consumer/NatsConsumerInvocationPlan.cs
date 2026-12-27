@@ -81,6 +81,17 @@ internal sealed class NatsConsumerInvocationPlan
     internal TimeSpan HeartbeatFor { get; init; }
 
     /// <summary>
+    /// The subject that receives a message before it is terminated, or <c>null</c> when there is none.
+    /// </summary>
+    internal string? DeadLetter { get; init; }
+
+    /// <summary>
+    /// When to try storing a dead letter again after it failed, in <see cref="Environment.TickCount64"/>; zero
+    /// means now.
+    /// </summary>
+    internal long StoreAgainAt;
+
+    /// <summary>
     /// Calls the handler with a boxed <c>NatsMsg&lt;T&gt;</c>.
     /// </summary>
     /// <remarks>

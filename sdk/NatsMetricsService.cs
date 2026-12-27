@@ -47,6 +47,15 @@ public interface INatsMetricsService
     /// <param name="consumer">The consumer id.</param>
     /// <param name="fn">The handler function name.</param>
     void RecordTermination(string consumer, string fn) { }
+
+    /// <summary>
+    /// Counts messages stored on their consumer's dead-letter subject. Called once with 0 at startup, so that
+    /// the series exists and an alert notices its first increase.
+    /// </summary>
+    /// <param name="consumer">The consumer id.</param>
+    /// <param name="fn">The handler function name.</param>
+    /// <param name="count">How many to add.</param>
+    void RecordDeadLetters(string consumer, string fn, int count) { }
 }
 
 /// <inheritdoc cref="INatsMetricsService"/>
@@ -56,6 +65,7 @@ public class NatsMetricsService : INatsMetricsService
     private readonly ConcurrentDictionary<string, (Func<int> InFlight, Func<long>? Pending)> _consumers = new();
     private readonly Counter<long> _retries;
     private readonly Counter<long> _terminations;
+    private readonly Counter<long> _deadLetters;
 
     // best practice is to use milliseconds as duration units
     // common metrics (will be moved to SDK later)
@@ -79,6 +89,7 @@ public class NatsMetricsService : INatsMetricsService
 
         _retries = _meter.CreateCounter<long>("nats_consumer_retries", "{message}", "JetStream messages to be redelivered after a failed attempt. Labels: consumer, fn");
         _terminations = _meter.CreateCounter<long>("nats_consumer_terminations", "{message}", "JetStream messages terminated without success. Labels: consumer, fn");
+        _deadLetters = _meter.CreateCounter<long>("nats_consumer_dead_letters", "{message}", "JetStream messages stored on a dead-letter subject. Labels: consumer, fn");
         _meter.CreateObservableGauge("nats_consumer_in_flight", ObserveInFlight, "{message}", "Handlers currently running. Labels: consumer");
         _meter.CreateObservableGauge("nats_consumer_pending", ObservePending, "{message}", "Messages waiting in the stream, as of the last message received. Labels: consumer");
     }
@@ -101,6 +112,9 @@ public class NatsMetricsService : INatsMetricsService
 
     /// <inheritdoc/>
     public void RecordTermination(string consumer, string fn) => _terminations.Add(1, new("consumer", consumer), new("fn", fn));
+
+    /// <inheritdoc/>
+    public void RecordDeadLetters(string consumer, string fn, int count) => _deadLetters.Add(count, new("consumer", consumer), new("fn", fn));
 
     private IEnumerable<Measurement<int>> ObserveInFlight()
     {

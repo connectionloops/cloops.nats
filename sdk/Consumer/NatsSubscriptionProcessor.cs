@@ -18,7 +18,6 @@ internal partial class NatsSubscriptionProcessor
     private readonly ILogger<NatsSubscriptionProcessor> logger;
 
     private readonly SemaphoreSlim _concurrencyLimiter;
-    /** Subject Specific Variables */
     private readonly Dictionary<string, NatsConsumerAttribute> nca;
     private readonly Dictionary<string, MethodInfo> handler;
     private readonly Dictionary<string, Type> handlerClassType;
@@ -169,6 +168,7 @@ internal partial class NatsSubscriptionProcessor
             {
                 Retry = NatsRetryPolicy.From(nca[subject]),
                 HeartbeatFor = NatsRetryPolicy.HeartbeatFrom(nca[subject]),
+                DeadLetter = NatsRetryPolicy.DeadLetterFrom(nca[subject]),
             };
         }
     }

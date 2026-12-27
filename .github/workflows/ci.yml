@@ -20,7 +20,7 @@ env:
   PROJECT: sdk/cloops.nats.sdk.csproj
   BUILD_CONFIGURATION: Release
   MAJOR: 2
-  MINOR: 1
+  MINOR: 2
 
 jobs:
   build:
@@ -90,7 +90,6 @@ jobs:
     environment: production
     permissions:
       contents: write
-      packages: write
       # Required to mint the OIDC token that NuGet/login exchanges for a short-lived API key.
       id-token: write
 
