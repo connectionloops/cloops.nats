@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using CLOOPS.NATS;
 using CLOOPS.NATS.Meta;
+using NATS.Client.Core;
 using Xunit;
 
 namespace cloops.nats.sdk.Tests.Consumer;
@@ -46,7 +47,7 @@ public class ConsumerOutageTests : ConsumerTestBase
         });
 
         proxy.Cut();
-        await Task.Delay(300);
+        await UntilAsync(() => Task.FromResult(client.Connection.ConnectionState != NatsConnectionState.Open));
         var stopwatch = Stopwatch.StartNew();
         SignalStop();
         finish.SetResult();

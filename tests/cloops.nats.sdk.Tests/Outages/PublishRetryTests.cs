@@ -3,6 +3,7 @@ using System.Diagnostics;
 using CLOOPS.NATS;
 using cloops.nats.sdk.Tests.Consumer;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
@@ -26,11 +27,16 @@ public class PublishRetryTests : IAsyncLifetime
 
     private static string Url => Environment.GetEnvironmentVariable(JetStreamFactAttribute.UrlVariable)!;
 
-    private static CloopsNatsClient Connect(int retries, string? url = null) => new(url ?? Url, "publisher", creds: null, new CloopsNatsClientOptions
+    private static CloopsNatsClient Connect(int retries, string? url = null, ILoggerFactory? logs = null) => new(url ?? Url, "publisher", creds: null, new CloopsNatsClientOptions
     {
         MaxRetryAttempts = retries,
         RequestTimeout = TimeSpan.FromSeconds(1),
+        LoggerFactory = logs,
     });
+
+    /// <summary>Waits until an attempt has failed, so that the pause before the next one has just begun.</summary>
+    private static Task FailedOnceAsync(ConsumerTestBase.RecordingLogger logs)
+        => UntilAsync(() => Task.FromResult(logs.Entries.Any(entry => entry.Message.StartsWith("JetStream publish on"))));
 
     public async Task InitializeAsync()
     {
@@ -83,8 +89,10 @@ public class PublishRetryTests : IAsyncLifetime
     public async Task NoResponders_IsRetried_WithOrWithoutAnId(string? id)
     {
         var name = $"{stream}_LATE";
-        var publishing = client.JsContext.PublishAsync($"{subject}.late", "a", opts: new() { MsgId = id, RetryWaitBetweenAttempts = TimeSpan.FromSeconds(2) }).AsTask();
-        await Task.Delay(300);
+        using var logs = new ConsumerTestBase.RecordingLogger();
+        await using var publisher = Connect(1, logs: logs);
+        var publishing = publisher.JsContext.PublishAsync($"{subject}.late", "a", opts: new() { MsgId = id, RetryWaitBetweenAttempts = TimeSpan.FromSeconds(4) }).AsTask();
+        await FailedOnceAsync(logs);
         var late = await client.JsContext.CreateStreamAsync(new StreamConfig(name, [$"{subject}.late"]));
         try
         {
@@ -257,18 +265,18 @@ public class PublishRetryTests : IAsyncLifetime
     public async Task DisconnectedAfterAnUnknownOutcome_FailsWithinOneMoreTimeout(string? first)
     {
         using var proxy = new NatsProxy(Url);
-        await using var publisher = Connect(1, proxy.Url);
+        using var logs = new ConsumerTestBase.RecordingLogger();
+        await using var publisher = Connect(1, proxy.Url, logs);
         await using var server = await FakeStream.StartAsync(client, first);
         await publisher.ConnectAsync();
         var stopwatch = Stopwatch.StartNew();
 
-        var publishing = publisher.JsContext.PublishAsync(server.Subject, "a", opts: WithId with { RetryWaitBetweenAttempts = TimeSpan.FromSeconds(1) }).AsTask();
-        await UntilAsync(() => Task.FromResult(server.Received.Count == 1));
-        await Task.Delay(250); // the answer, if any, is through; the retry is not sent yet
+        var publishing = publisher.JsContext.PublishAsync(server.Subject, "a", opts: WithId with { RetryWaitBetweenAttempts = TimeSpan.FromSeconds(4) }).AsTask();
+        await FailedOnceAsync(logs);
         proxy.Stop();
 
         await Assert.ThrowsAsync<NatsJSPublishNoResponseException>(() => publishing.WaitAsync(TimeSpan.FromSeconds(15)));
-        Assert.InRange(stopwatch.Elapsed.TotalSeconds, 1, 4.5);
+        Assert.InRange(stopwatch.Elapsed.TotalSeconds, 2, 8); // two timeouts of a second and a pause of up to four
         Assert.Single(server.Received);
     }
 
@@ -444,40 +452,69 @@ public class PublishRetryTests : IAsyncLifetime
             typeof(NatsJSPubOpts).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly).Select(p => p.Name).Order());
 
     /// <summary>One short retry does not cover the lame duck window; enough attempts do.</summary>
-    [OwnServerFact]
-    public async Task LameDuckAndRestart_NeedMoreThanTheDefault()
+    /// <summary>
+    /// A server that stops JetStream first refuses publishes while the clients are connected, which one retry does not
+    /// cover. A server that disconnects them first makes a publish wait for the reconnect. Neither loses a confirmed one.
+    /// </summary>
+    [OwnServerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LameDuckAndRestart_NeedMoreThanTheDefault_WhenJetStreamStopsFirst(bool stopsJetStreamFirst)
     {
-        await using var server = new NatsContainer();
+        await using var server = new NatsContainer(stopsJetStreamFirst);
         await server.StartAsync();
         await using var standard = new CloopsNatsClient(server.Url, "standard", creds: null);
         await using var patient = Connect(retries: 50, server.Url);
         await patient.JsContext.CreateStreamAsync(new StreamConfig("S", ["s"]));
         using var stop = new CancellationTokenSource();
-        var publishing = Enumerable.Range(0, 4).Select(async worker =>
+        var published = new int[4];
+        var publishing = Enumerable.Range(0, published.Length).Select(async worker =>
         {
-            var published = 0;
             while (!stop.IsCancellationRequested)
             {
-                (await patient.JsContext.PublishAsync("s", "x", opts: new() { MsgId = $"{worker}-{published}" })).EnsureSuccess();
-                published++;
+                (await patient.JsContext.PublishAsync("s", "x", opts: new() { MsgId = $"{worker}-{published[worker]}" })).EnsureSuccess();
+                Interlocked.Increment(ref published[worker]);
                 await Task.Delay(20);
             }
-
-            return published;
         }).ToArray();
         await standard.ConnectAsync();
-        await Task.Delay(500);
+        await AllPublishAsync();
 
-        server.EnterLameDuckMode();
-        await Task.Delay(500);
-        await Assert.ThrowsAsync<NatsJSPublishNoResponseException>(() => standard.JsContext.PublishAsync("s", "lost").AsTask());
-        await server.WaitForExitAsync();
+        await server.EnterLameDuckModeAsync();
+        var others = 0;
+        var waiting = Task.CompletedTask;
+        if (stopsJetStreamFirst)
+        {
+            await Assert.ThrowsAsync<NatsJSPublishNoResponseException>(() => standard.JsContext.PublishAsync("s", "lost").AsTask());
+            await server.WaitForExitAsync();
+        }
+        else
+        {
+            (await standard.JsContext.PublishAsync("s", "still served")).EnsureSuccess();
+            await server.WaitForExitAsync();
+            await UntilAsync(() => Task.FromResult(standard.Connection.ConnectionState != NatsConnectionState.Open));
+            waiting = PublishAsync();
+            Assert.NotSame(waiting, await Task.WhenAny(waiting, Task.Delay(1000)));
+            others = 2;
+        }
+
         await server.StartAsync();
-        await Task.Delay(3000);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(60));
+        await AllPublishAsync();
         await stop.CancelAsync();
-        var confirmed = (await Task.WhenAll(publishing).WaitAsync(TimeSpan.FromSeconds(60))).Sum();
+        await Task.WhenAll(publishing).WaitAsync(TimeSpan.FromSeconds(60));
 
-        Assert.Equal(confirmed, (await patient.JsContext.GetStreamAsync("S")).Info.State.Messages);
+        Assert.Equal(published.Sum() + others, (await patient.JsContext.GetStreamAsync("S")).Info.State.Messages);
+
+        async Task PublishAsync() => (await standard.JsContext.PublishAsync("s", "waits")).EnsureSuccess();
+
+        // Every worker gets five more confirmations.
+        async Task AllPublishAsync()
+        {
+            var before = published.ToArray();
+            await UntilAsync(() => Task.FromResult(Task.WhenAny(publishing).IsCompleted || before.Index().All(worker => Volatile.Read(ref published[worker.Index]) >= worker.Item + 5)), seconds: 60);
+            Assert.DoesNotContain(publishing, worker => worker.IsFaulted);
+        }
     }
 
     [OwnServerFact]
@@ -513,9 +550,9 @@ public class PublishRetryTests : IAsyncLifetime
 
     private async Task<long> CountAsync() => (long)(await client.JsContext.GetStreamAsync(stream)).Info.State.Messages;
 
-    private static async Task UntilAsync(Func<Task<bool>> condition)
+    private static async Task UntilAsync(Func<Task<bool>> condition, int seconds = 10)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(seconds);
         while (!await condition())
         {
             Assert.True(DateTime.UtcNow < deadline, "Condition not met in time.");

@@ -20,7 +20,7 @@ internal sealed class NatsCluster : IAsyncDisposable
         Run("network", "create", id);
         var routes = string.Join(',', Enumerable.Range(1, 3).Select(node => $"nats://{Name(node)}:6222"));
         for (var node = 1; node <= 3; node++)
-            Run("run", "-d", "--name", Name(node), "--network", id, "-p", $"127.0.0.1:{ports[node - 1]}:4222", "nats:2.14",
+            Run("run", "-d", "--name", Name(node), "--network", id, "-p", $"127.0.0.1:{ports[node - 1]}:4222", NatsContainer.Image,
                 "-js", "-n", $"n{node}", "--cluster_name", "C", "--cluster", "nats://0.0.0.0:6222", "--routes", routes);
         await Task.Delay(1000);
     }
@@ -77,9 +77,9 @@ internal sealed class NatsCluster : IAsyncDisposable
 
     private static void Run(params string[] args)
     {
-        var (code, output) = NatsContainer.Docker(args);
+        var (code, _, error) = NatsContainer.Docker(args);
         if (code != 0)
-            throw new InvalidOperationException($"{string.Join(' ', args)}: {output}");
+            throw new InvalidOperationException($"{string.Join(' ', args)}: {error}");
     }
 
     private static int FreePort()

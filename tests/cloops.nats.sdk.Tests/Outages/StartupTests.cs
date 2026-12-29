@@ -376,7 +376,7 @@ public class StartupTests : ConsumerTestBase
         await client.JsContext.PublishAsync(Subject, new Payload(1));
         await UntilAsync(() => Task.FromResult(handled.ContainsKey(1)));
 
-        server.EnterLameDuckMode();
+        await server.EnterLameDuckModeAsync();
         await server.WaitForExitAsync();
         Assert.False(client.GetReadiness().IsReady);
         await server.StartAsync();

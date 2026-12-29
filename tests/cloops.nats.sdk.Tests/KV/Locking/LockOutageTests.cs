@@ -59,17 +59,24 @@ public class LockOutageTests : LockTestBase
         await Assert.ThrowsAsync<TimeoutException>(() => client.AcquireDistributedLockAsync(Key));
     }
 
-    [OwnServerFact]
-    public async Task LameDuckAndRestart_AreRiddenOut()
+    [OwnServerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LameDuckAndRestart_AreRiddenOut(bool stopsJetStreamFirst)
     {
-        await using var server = new NatsContainer();
+        await using var server = new NatsContainer(stopsJetStreamFirst);
         await server.StartAsync();
         await using var client = Connect(server.Url);
         await client.KvContext.CreateStoreAsync("locks");
         await using (Assert.IsType<DistributedLockHandle>(await client.AcquireDistributedLockAsync("warm-up"))) { }
 
-        server.EnterLameDuckMode();
-        await Task.Delay(300);
+        await server.EnterLameDuckModeAsync();
+        if (!stopsJetStreamFirst)
+        {
+            await Assert.IsType<DistributedLockHandle>(await client.AcquireDistributedLockAsync(Key)).DisposeAsync(); // still served
+            await server.WaitForExitAsync();
+        }
+
         await Assert.ThrowsAnyAsync<Exception>(() => client.AcquireDistributedLockAsync(Key)); // not null: nobody holds it
         var acquiring = client.AcquireDistributedLockAsync(Key, TimeSpan.FromSeconds(60));
         await server.WaitForExitAsync();
