@@ -8,6 +8,7 @@ Welcome to the comprehensive documentation for the CLOOPS NATS SDK. This guide w
 - **[⚡ Current SDK Functionality](./CurrentFunctionality.md)** - Overview of available features and capabilities
 - **[⚡ Environment Variables](./EnvironmentVariables.md)** - Overview of available features and capabilities
 - **[🔁 Consumer Reliability](./ConsumerReliability.md)** - Retries, long handlers, shutdown, metrics and tracing
+- **[🌩️ Short Outages](./Outages.md)** - Publish retries and starting during an outage (both on by default), readiness and locks
 - **[📮 Dead Letters](./DeadLetters.md)** - Keep messages that failed for good, and replay them
 - **[🚢 Release Process](./ReleaseProcess.md)** - Versioning and NuGet publishing workflow
 

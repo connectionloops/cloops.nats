@@ -51,6 +51,22 @@ The client reconnects by itself and consumers resume, usually within a second fo
 
 Messages that already reached the client are still handled. A message or ack that was on the wire is lost with the connection and the message is redelivered after `AckWait`, so keep handlers idempotent. With `MaxDeliver` = 1 on the server there is no redelivery: a message on the wire at that moment never runs.
 
+## When a message is acked
+
+Only when the handler, or an exception handler, returns an ack that says so. A handler that throws, is cancelled at shutdown or returns `null` leaves its message unacked, so it is redelivered after every `AckWait`, without end if neither `MaxDeliver` nor `MaxAttempts` is set. These cases still end a message, so know them for data that must not be lost:
+
+- A payload whose `Validate()` throws is terminated, with an error log. Set [`DeadLetter`](./DeadLetters.md) to keep it.
+- When the server's `MaxDeliver` is reached, the message is never delivered again, and without `DeadLetter` nothing says so. Set `MaxAttempts` below it.
+- A payload that cannot be deserialized is logged (without its content, see [Logs](#logs)) and redelivered until `MaxDeliver`. Without a `MaxDeliver` that is forever.
+- The consumer's `AckPolicy` must be `Explicit`. `None` and `All` confirm messages whose handler failed; the SDK logs an error at startup.
+- Core subscriptions have no acks: a message whose handler fails is gone.
+
+## Logs
+
+The SDK writes no payloads and no header values to the log, because they can hold personal data. A message that cannot be read is logged with its subject, size, payload type, consumer id, stream sequence and delivery count. The text of the exception is replaced by its type and position, since it can repeat a part of the payload. Use the stream sequence to look the message up: `nats stream get <stream> <sequence>`.
+
+Exceptions of your own code (handlers, `Validate()`, interceptors, exception handlers) and the reason an interceptor gives are logged as they are, so keep message content out of them.
+
 ## Graceful shutdown
 
 When the token given to `MapConsumers` is cancelled:

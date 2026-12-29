@@ -20,7 +20,8 @@ internal partial class NatsSubscriptionProcessor
     {
         fetchesPerWorker = plans.Values.Any(plan => plan.HeartbeatFor > TimeSpan.Zero || plan.DeadLetter is not null || plan.Retry is { LimitsAttempts: true });
 
-        var consumer = await GetJsConsumerAsync(ct).ConfigureAwait(false);
+        var consumer = await client.RetryAtStartupAsync($"Consumer id {consumerId}", GetJsConsumerAsync, StartedAt, logger, ct).ConfigureAwait(false);
+        IsSubscribed = true;
         await (fetchesPerWorker ? FetchAsync(consumer, ct, handlerToken) : ConsumeAsync(consumer, ct, handlerToken)).ConfigureAwait(false);
     }
 
@@ -162,7 +163,16 @@ internal partial class NatsSubscriptionProcessor
     {
         if (IsReplayForAnother(m))
         {
-            await m.AckAsync(EffectiveAckOpts(null), ackToken).ConfigureAwait(false);
+            try
+            {
+                await m.AckAsync(EffectiveAckOpts(null), ackToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Must not end the subscription. It is redelivered, and acked then.
+                logger.LogWarning(ex, "Could not ack a replay on {Subject} that is for another consumer than {consumerId}", m.Subject, consumerId);
+            }
+
             return null;
         }
 
@@ -191,7 +201,7 @@ internal partial class NatsSubscriptionProcessor
             if (plan.DeadLetter is not null && AttemptsUsedUp(plan, NatsConsumerJetStreamMetadata.From(m)))
                 return DeadLetterItem(m, plan, NatsDeadLetterCause.From(ex));
 
-            LogSkipped(ex, m.Subject, plan, m.Data);
+            LogSkipped(ex, m.Subject, plan, m.Data, NatsConsumerJetStreamMetadata.From(m));
             return null;
         }
     }

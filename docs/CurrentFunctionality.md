@@ -45,9 +45,10 @@ The SDK provides a framework for building reliable, type-safe NATS messaging app
 
 **Key Features**:
 
-- **Backward compatible**: `new CloopsNatsClient(url, name, creds)` is unchanged. The options overload is a separate constructor, not an optional parameter, so already-compiled callers keep working
+- **Backward compatible**: `new CloopsNatsClient(url, name, creds)` still works, with the same defaults as an options object with nothing set. The options overload is a separate constructor, not an optional parameter, so already-compiled callers keep working
 - **Timeouts**: `RequestTimeout` (also bounds JetStream publish acknowledgement waits), `CommandTimeout`, `ConnectTimeout`. An unset property keeps the NATS.Net default (5s / 5s / 2s)
 - **Logging**: `LoggerFactory` is handed to NATS.Net so its reconnect, ping and retry diagnostics become visible (default is a `NullLoggerFactory`, which discards them). The client additionally logs `ConnectionOpened`, `ConnectionDisconnected`, `ReconnectFailed`, `MessageDropped` and `LameDuckModeActivated` with the server name under the `CLOOPS.NATS.CloopsNatsClient` category (`LogConnectionEvents = false` opts out)
+- **Outages**: `MaxRetryAttempts` (JetStream publishes, default 1) and `StartupRetry` (default 2 minutes) are on by default, `IgnoreAuthErrorAbort` is off. See [Short outages](./Outages.md)
 - **Escape hatch**: `Configure = o => o with { ... }` receives the fully built `NatsOpts` and runs last
 - **Inspectable**: `cnc.Options` returns the options the client was built with, `cnc.Connection.Opts` the values actually applied
 
@@ -357,7 +358,7 @@ await GenerateReportAsync(work.Token);
 **Guarantees and Limits**:
 
 - A lease lasts 20 seconds and is renewed every 10. Failed renewals are retried; `LockLost` is cancelled 18 seconds after the last successful renewal, or as soon as a renewal finds that someone else has written or deleted the key.
-- `null` means the lock was still taken when the timeout ended. A real failure (no server, missing bucket, invalid key) throws; without a connection that takes about 5 seconds.
+- `null` means someone else still held the lock when the timeout ended, or that the timeout was zero or less. A failure that a short outage explains is retried until the timeout and then thrown; without a connection one try takes about 5 seconds. Any other failure (missing bucket, invalid key) throws at once.
 - If the acquisition fails or is cancelled after its request was sent, the lock is released in the background, for up to 2 seconds.
 - `ct` covers only the acquisition. After that the lock is renewed until `DisposeAsync`, so it still protects work that is winding down. Always dispose the handle.
 - `DisposeAsync` never throws and can be called more than once. If NATS cannot be reached within 2 seconds, the lock expires by itself.
@@ -648,6 +649,7 @@ await subject.Publish(new EffectTriggered { Id = "123" });
 - **At-least-once delivery**: Messages are persisted and guaranteed delivery
 - **Stream persistence**: Messages stored in streams for replay and durability
 - **Acknowledgment support**: Confirm successful message processing
+- **Short outages**: a failed publish is tried once more by default. A server restart needs more attempts or an outbox, see [Short outages](./Outages.md#publishing)
 - **ACK/NAK contract**: Implemented. Handlers return `Task<NatsAck>`; processor ACKs or NAKs JetStream messages accordingly.
 
 **Use Cases**:

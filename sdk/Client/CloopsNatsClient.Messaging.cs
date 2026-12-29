@@ -8,9 +8,6 @@ namespace CLOOPS.NATS;
 public partial class CloopsNatsClient
 {
     /// <inheritdoc />
-    public ValueTask ConnectAsync() => Connection.ConnectAsync();
-
-    /// <inheritdoc />
     public ValueTask<TimeSpan> PingAsync(CancellationToken cancellationToken = default) => Connection.PingAsync(cancellationToken);
 
     /// <inheritdoc />
@@ -39,24 +36,24 @@ public partial class CloopsNatsClient
     /// <inheritdoc />
     public INatsJSContext CreateJetStreamContext()
     {
-        return new NatsJSContext(Connection);
+        return CreateJetStreamContext(new NatsJSOpts(Connection.Opts));
     }
 
     /// <inheritdoc />
     public INatsJSContext CreateJetStreamContext(NatsJSOpts opts)
     {
-        return new NatsJSContext(Connection, opts);
+        return new RetryingJetStreamContext(Connection, opts, Options.MaxRetryAttempts);
     }
 
     /// <inheritdoc />
     public INatsKVContext CreateKVContext(NatsKVOpts opts)
     {
-        return new NatsKVContext(JsContext, opts);
+        return new NatsKVContext(SingleAttemptJsContext, opts);
     }
 
     /// <inheritdoc />
     public INatsKVContext CreateKVContext()
     {
-        return new NatsKVContext(JsContext);
+        return new NatsKVContext(SingleAttemptJsContext);
     }
 }

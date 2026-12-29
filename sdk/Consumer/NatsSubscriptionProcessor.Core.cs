@@ -11,7 +11,16 @@ internal partial class NatsSubscriptionProcessor
     /// </summary>
     private async ValueTask EnqueueHandlerInvocationAsync(NatsMsg<byte[]> rawMsg, NatsConsumerInvocationPlan plan, CancellationToken ct)
     {
-        var msgObject = BaseNatsUtil.CreateTypedMsgWrapper(rawMsg, plan.PayloadType);
+        object msgObject;
+        try
+        {
+            msgObject = BaseNatsUtil.CreateTypedMsgWrapper(rawMsg, plan.PayloadType);
+        }
+        catch (Exception ex)
+        {
+            throw new NatsUnreadableMessageException(ex);
+        }
+
         var interception = await ExecuteConsumerInterceptorsAsync(plan, msgObject, rawMsg.Data, jetStream: null, ct).ConfigureAwait(false);
         if (!interception.result.ShouldContinue)
         {

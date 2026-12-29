@@ -12,4 +12,10 @@ internal class KvDistributedLockOptions
 
     // Leaves room for a second try before the lease ends when a reply is lost (5s by default).
     internal TimeSpan AttemptTimeout => (LeaseDuration - RenewInterval) / 2;
+
+    internal TimeSpan DefaultAcquireTimeout => AcquireRetryMaxDelay * 1.5;
+
+    /// <summary>Waits a random time between two tries.</summary>
+    internal Task PauseAsync(CancellationToken ct)
+        => Task.Delay(AcquireRetryBaseDelay + Random.Shared.NextDouble() * (AcquireRetryMaxDelay - AcquireRetryBaseDelay), ct);
 }

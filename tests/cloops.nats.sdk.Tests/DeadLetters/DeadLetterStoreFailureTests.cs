@@ -84,6 +84,9 @@ public class DeadLetterStoreFailureTests : DeadLetterTestBase
 
         Assert.InRange(watch.Elapsed.TotalSeconds, 4.5, 20);
         Assert.Equal(0, runs);
+        Assert.DoesNotContain("Jane", Logs.Text);
+        Assert.DoesNotContain("My Key", Logs.Text);
+        Assert.Contains(typeof(NatsHeaderParseException).FullName!, Logs.Text);
         Assert.Empty(await LettersAsync());
         var stored = await (await Client.JsContext.GetStreamAsync(Stream)).GetAsync(new StreamMsgGetRequest { Seq = 1 });
         Assert.Equal("\"text\"", Encoding.UTF8.GetString(stored.Message.Data.Span));
@@ -92,7 +95,7 @@ public class DeadLetterStoreFailureTests : DeadLetterTestBase
     /// <summary>Publishes a header name with a space, which NATS.Net refuses to write and to read.</summary>
     private async Task PublishWithBadHeaderAsync()
     {
-        const string Headers = "NATS/1.0\r\nMy Key: v\r\n\r\n";
+        const string Headers = "NATS/1.0\r\nMy Key: Jane-Doe\r\n\r\n";
         var url = new Uri(Environment.GetEnvironmentVariable(JetStreamFactAttribute.UrlVariable)!);
         using var tcp = new TcpClient();
         await tcp.ConnectAsync(url.Host, url.Port);

@@ -11,6 +11,10 @@ namespace CLOOPS.NATS.Locking;
 internal sealed class LockLease(INatsKVStore kv, string key, string ownerId, KvDistributedLockOptions options)
 {
     private readonly string _id = Guid.NewGuid().ToString("N");
+
+    /// <summary>Unique to this acquisition; stored with the lock.</summary>
+    internal string Id => _id;
+
     private ulong _revision;
     private long _writtenAt;
 

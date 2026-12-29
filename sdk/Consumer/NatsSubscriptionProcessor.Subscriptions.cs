@@ -2,6 +2,7 @@ using CLOOPS.NATS;
 using Microsoft.Extensions.Logging;
 using NATS.Client.Core;
 using NATS.Client.JetStream;
+using NATS.Client.JetStream.Models;
 
 /// <content>Opens the NATS subscriptions.</content>
 internal partial class NatsSubscriptionProcessor
@@ -54,6 +55,11 @@ internal partial class NatsSubscriptionProcessor
             consumer: consumerId,
             cancellationToken: ct
         ).ConfigureAwait(false);
+
+        // The other policies confirm messages that no handler has finished: None on delivery, and All every
+        // earlier message with each ack, although handlers run in parallel.
+        if (consumer.Info.Config.AckPolicy != ConsumerConfigAckPolicy.Explicit)
+            logger.LogError("Consumer id {consumerId} has AckPolicy {AckPolicy}: messages whose handler fails can be lost. Set it to Explicit", consumerId, consumer.Info.Config.AckPolicy);
 
         var ackWait = consumer.Info.Config.AckWait;
         if (ackWait > TimeSpan.Zero && plans.Values.Any(plan => plan.HeartbeatFor > TimeSpan.Zero))

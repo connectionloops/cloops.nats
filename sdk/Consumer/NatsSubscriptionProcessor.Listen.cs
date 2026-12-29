@@ -1,4 +1,3 @@
-using System.Text;
 using System.Threading.Channels;
 using CLOOPS.NATS;
 using Microsoft.Extensions.Logging;
@@ -18,7 +17,8 @@ internal partial class NatsSubscriptionProcessor
     private async Task ListenCoreAsync(CancellationToken ct, CancellationToken handlerToken)
     {
         var plan = plans[Subjects.First()];
-        await using var subscription = await GetCoreSubscriptionAsync(ct).ConfigureAwait(false);
+        await using var subscription = await client.RetryAtStartupAsync($"The subscription of consumer id {consumerId}", GetCoreSubscriptionAsync, StartedAt, logger, ct).ConfigureAwait(false);
+        IsSubscribed = true;
 
         // Draining, unlike cancelling, still hands over messages the server already sent.
         using var onStop = ct.Register(() => _ = subscription.DrainAsync().AsTask());
@@ -31,12 +31,13 @@ internal partial class NatsSubscriptionProcessor
             }
             catch (Exception ex)
             {
-                LogSkipped(ex, m.Subject, plan, m.Data);
+                LogSkipped(ex, m.Subject, plan, m.Data, jetStream: null);
             }
         }
     }
 
-    private void LogSkipped(Exception ex, string subject, NatsConsumerInvocationPlan plan, byte[]? data)
+    /// <summary>Logs a message whose handler could not be started, without its content, which can be personal data.</summary>
+    private void LogSkipped(Exception ex, string subject, NatsConsumerInvocationPlan plan, byte[]? data, NatsConsumerJetStreamMetadata? jetStream)
     {
         if (ex is ChannelClosedException)
         {
@@ -44,7 +45,14 @@ internal partial class NatsSubscriptionProcessor
             return;
         }
 
-        logger.LogError(ex, "Can't process message {Subject} | {originalSubject} with payload type {PayloadType}. Most likely the message is not of type {PayloadType}. Skipping the message {Message}",
-            plan.MatchedSubject, subject, plan.PayloadType.Name, plan.PayloadType.Name, Encoding.UTF8.GetString(data ?? []));
+        if (jetStream is { } delivery)
+        {
+            logger.LogError(ex, "Can't process message {Subject} | {originalSubject} of {Size} bytes with payload type {PayloadType} (consumer id {consumerId}, message {StreamSequence} of stream {Stream}, delivery {Attempt}). It is not acked",
+                plan.MatchedSubject, subject, data?.Length ?? 0, plan.PayloadType.Name, consumerId, delivery.StreamSequence, delivery.Stream, delivery.NumDelivered);
+            return;
+        }
+
+        logger.LogError(ex, "Can't process message {Subject} | {originalSubject} of {Size} bytes with payload type {PayloadType} (consumer id {consumerId}). Skipping it",
+            plan.MatchedSubject, subject, data?.Length ?? 0, plan.PayloadType.Name, consumerId);
     }
 }

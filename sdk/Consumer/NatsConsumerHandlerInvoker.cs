@@ -156,7 +156,9 @@ internal static class NatsConsumerHandlerInvoker
     {
         try
         {
-            return await plan.Invoke(msgObject, ct).ConfigureAwait(false);
+            // Taken as it is, a null would end the message for good without a trace.
+            return await plan.Invoke(msgObject, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Consumer handler {plan.HandlerType.FullName}.{plan.HandlerName} returned null instead of a {nameof(NatsAck)}.");
         }
         catch (Exception ex)
         {
