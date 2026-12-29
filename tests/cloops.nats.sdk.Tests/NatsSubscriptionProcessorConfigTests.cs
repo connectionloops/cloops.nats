@@ -128,12 +128,17 @@ public class NatsSubscriptionProcessorConfigTests
 
         public EnvVar(string name, string? value)
         {
+            Monitor.Enter(Consumer.ConsumerTestBase.EnvironmentLock); // these tests are synchronous
             _name = name;
             _previous = Environment.GetEnvironmentVariable(name);
             Environment.SetEnvironmentVariable(name, value);
         }
 
-        public void Dispose() => Environment.SetEnvironmentVariable(_name, _previous);
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable(_name, _previous);
+            Monitor.Exit(Consumer.ConsumerTestBase.EnvironmentLock);
+        }
     }
 
     #endregion helpers

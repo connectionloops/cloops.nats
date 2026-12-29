@@ -30,6 +30,7 @@ Modern developers expect annotation-based definitions and dependency injection�
 - ✅ **Automatic message validation** - Messages with a `Validate()` method are automatically validated before processing. Invalid messages are never sent to your handlers
 - 🪝 **Consumer interceptors** - Inspect, replace, or reject messages before handlers run
 - 🧯 **Consumer exception handlers** - Map handler exceptions to a `NatsAck` for consistent JetStream ack/nak and Core request/reply responses, while still logging the original exception and recording the invocation as a failure
+- 🌩️ **Short outages** - A retry for failed JetStream publishes and a start that waits for NATS, both on by default, and a readiness signal. See [Short outages](https://github.com/connectionloops/cloops.nats/blob/main/docs/Outages.md)
 - 🔁 **Consumer reliability** - Retry backoff and attempt limits, heartbeats for long handlers, graceful shutdown, lag metrics and distributed tracing. See [Consumer reliability](https://github.com/connectionloops/cloops.nats/blob/main/docs/ConsumerReliability.md)
 
 > 🎯 **Building microservices?** Check out our [microservices-focused SDK](https://github.com/connectionloops/cloops.microservices) built on top of `cloops.nats` and makes building microservices a breeze!
@@ -117,7 +118,7 @@ var cnc = new CloopsNatsClient(
 logger.LogInformation("NATS RequestTimeout={Timeout}", cnc.Connection.Opts.RequestTimeout);
 ```
 
-Every property is optional and an unset property keeps the NATS.Net default, so existing callers using the three argument constructor are unchanged. With a `LoggerFactory` set (directly or through `Configure`) the client also logs the connection lifecycle events (`ConnectionOpened`, `ConnectionDisconnected`, `ReconnectFailed`, `MessageDropped`, `LameDuckModeActivated`) under the `CLOOPS.NATS.CloopsNatsClient` category; set `LogConnectionEvents = false` if you subscribe to them yourself. The client sets `SubPendingChannelFullMode = Wait`, so a full subscription channel applies backpressure instead of dropping messages and `MessageDropped` will rarely if ever fire under normal operation. The effective options are exposed as `cnc.Options`.
+Every property is optional and an unset property keeps the NATS.Net default. Two defaults go beyond NATS.Net, also with the three argument constructor: a failed JetStream publish is tried once more, and a start waits up to 2 minutes for NATS. With a `LoggerFactory` set (directly or through `Configure`) the client also logs the connection lifecycle events (`ConnectionOpened`, `ConnectionDisconnected`, `ReconnectFailed`, `MessageDropped`, `LameDuckModeActivated`) under the `CLOOPS.NATS.CloopsNatsClient` category; set `LogConnectionEvents = false` if you subscribe to them yourself. The client sets `SubPendingChannelFullMode = Wait`, so a full subscription channel applies backpressure instead of dropping messages and `MessageDropped` will rarely if ever fire under normal operation. The effective options are exposed as `cnc.Options`.
 
 ## Upgrading to 2.x (NATS.Net 3.x)
 

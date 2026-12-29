@@ -26,13 +26,15 @@ internal partial class NatsSubscriptionProcessor
         object msgObject;
         try
         {
-            if (plan.DeadLetter is not null)
-                rawMsg.EnsureSuccess(); // the handler must not take a payload that was not read for an empty one
+            rawMsg.EnsureSuccess(); // the handler must not take a payload that was not read for an empty one
             msgObject = BaseNatsUtil.CreateTypedMsgWrapper(rawMsg, plan.PayloadType, subject, headers);
         }
-        catch (Exception ex) when (plan.DeadLetter is not null)
+        catch (Exception ex)
         {
-            return DeadLetterItem(rawMsg, plan, NatsDeadLetterCause.From(ex)); // redelivery does not make it readable
+            var forLog = new NatsUnreadableMessageException(ex);
+            if (plan.DeadLetter is null)
+                throw forLog;
+            return DeadLetterItem(rawMsg, plan, NatsDeadLetterCause.From(ex) with { Exception = forLog }); // redelivery does not make it readable
         }
 
         var interception = await ExecuteConsumerInterceptorsAsync(plan, msgObject, rawMsg.Data, jetStream, ct).ConfigureAwait(false);

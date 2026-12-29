@@ -1,5 +1,9 @@
+using System.Diagnostics;
 using System.Reflection;
 using CLOOPS.NATS.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using NATS.Client.Core;
 
 namespace CLOOPS.NATS;
 
@@ -24,19 +28,36 @@ public partial class CloopsNatsClient
     /// <inheritdoc />
     public async Task MapConsumers(IServiceProvider sp, CancellationToken ct, string[]? assemblyNameFilters, bool throwOnDuplicate, IEnumerable<NatsDynamicConsumer>? dynamicConsumers)
     {
-        var consumerIdToSubscriptionProcessor = await BuildSubscriptionProcessors(sp, assemblyNameFilters, throwOnDuplicate, dynamicConsumers, ct).ConfigureAwait(false);
-
-        var registrationTasks = new List<Task>(consumerIdToSubscriptionProcessor.Count);
-        foreach (var sub in consumerIdToSubscriptionProcessor.Values)
+        var call = new object();
+        TrackConsumers(call, null);
+        var hasConsumers = true;
+        try
         {
-            registrationTasks.Add(sub.Setup(ct));
+            var consumers = (await BuildSubscriptionProcessors(sp, assemblyNameFilters, throwOnDuplicate, dynamicConsumers, ct).ConfigureAwait(false)).Values;
+
+            // Discovery may have taken longer than StartupRetry, which is for NATS only.
+            var startedAt = Stopwatch.GetTimestamp();
+
+            // Before any consumer starts: they only return at shutdown, and WhenAll would hide the error until then.
+            foreach (var consumer in consumers)
+            {
+                consumer.StartedAt = startedAt;
+                consumer.BuildInvocationPlans();
+            }
+
+            TrackConsumers(call, consumers);
+            hasConsumers = consumers.Count > 0;
+            if (hasConsumers)
+            {
+                await Task.WhenAll(consumers.Select(consumer => consumer.Setup(ct)).ToArray()).ConfigureAwait(false);
+                await FlushAsync().ConfigureAwait(false);
+            }
         }
-
-        // Await all registration tasks
-        if (registrationTasks.Count > 0)
+        finally
         {
-            await Task.WhenAll(registrationTasks).ConfigureAwait(false);
-            await FlushAsync().ConfigureAwait(false);
+            // Without consumers there is nothing to wait for, so the call keeps counting as ready.
+            if (hasConsumers)
+                ForgetConsumers(call);
         }
     }
 
@@ -128,7 +149,16 @@ public partial class CloopsNatsClient
         }
 
         // Runtime supplied consumers go through the exact same registration path
-        var runtimeConsumers = await ResolveDynamicConsumers(sp, dynamicConsumers, ct).ConfigureAwait(false);
+        // A source has its own time limit, so StartupRetry only decides whether it is asked again, and errors that
+        // are not from NATS are not ours to retry.
+        var runtimeConsumers = await RetryAtStartupAsync(
+            "Dynamic consumer discovery",
+            _ => ResolveDynamicConsumers(sp, dynamicConsumers, ct),
+            Stopwatch.GetTimestamp(),
+            sp.GetService<ILogger<CloopsNatsClient>>(),
+            ct,
+            ex => ex is NatsException && TransientNatsErrors.IsTransient(ex, Connection.Opts),
+            limitsAttempts: false).ConfigureAwait(false);
         foreach (var dynamicConsumer in runtimeConsumers)
         {
             if (subjectSet.Contains(dynamicConsumer.Subject))

@@ -18,6 +18,21 @@ public interface ICloopsNatsClient : INatsClient
     public INatsJSContext JsContext { get; }
 
     /// <summary>
+    /// Connects, and stops waiting when <paramref name="cancellationToken"/> is cancelled. Retries for
+    /// <see cref="CloopsNatsClientOptions.StartupRetry"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="TimeoutException">No answer within <see cref="CloopsNatsClientOptions.StartupRetry"/>. When the server could not be reached, the exception is NATS.Net's.</exception>
+    public ValueTask ConnectAsync(CancellationToken cancellationToken)
+        => new(ConnectAsync().AsTask().WaitAsync(cancellationToken)); // default, so existing implementations keep compiling
+
+    /// <summary>
+    /// Reports whether the client is connected and its consumers are subscribed. It sends nothing to the server.
+    /// </summary>
+    public NatsReadiness GetReadiness()
+        => throw new NotSupportedException($"{GetType().FullName} does not report readiness. Use CloopsNatsClient, or implement this member.");
+
+    /// <summary>
     /// Creates a JetStream Context
     /// </summary>
     /// <returns></returns>
@@ -133,7 +148,8 @@ public interface ICloopsNatsClient : INatsClient
     /// <summary>
     /// Tries to acquire a distributed lock for given key
     /// If lock is acquired, a lock handle is returned
-    /// otherwise null
+    /// otherwise null: someone else holds it, or the timeout is zero or less and nothing was tried. When NATS does not answer, this keeps trying
+    /// until the timeout and then throws the last error.
     /// </summary>
     /// <param name="key">key to get lock for</param>
     /// <param name="timeout">keep trying for this timeout. default: 750ms</param>

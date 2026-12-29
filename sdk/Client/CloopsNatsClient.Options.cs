@@ -17,6 +17,9 @@ public partial class CloopsNatsClient
         ValidateTimeout(options.RequestTimeout, nameof(options.RequestTimeout));
         ValidateTimeout(options.CommandTimeout, nameof(options.CommandTimeout));
         ValidateTimeout(options.ConnectTimeout, nameof(options.ConnectTimeout));
+        if (options.StartupRetry != TimeSpan.Zero)
+            ValidateTimeout(options.StartupRetry, nameof(options.StartupRetry));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxRetryAttempts, $"{nameof(CloopsNatsClientOptions)}.{nameof(options.MaxRetryAttempts)}");
 
         var opts = new NatsOpts
         {
@@ -41,6 +44,11 @@ public partial class CloopsNatsClient
         if (options.ConnectTimeout is { } connectTimeout)
         {
             opts = opts with { ConnectTimeout = connectTimeout };
+        }
+
+        if (options.IgnoreAuthErrorAbort is { } ignoreAuthErrorAbort)
+        {
+            opts = opts with { IgnoreAuthErrorAbort = ignoreAuthErrorAbort };
         }
 
         if (options.LoggerFactory is { } loggerFactory)

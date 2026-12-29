@@ -121,24 +121,15 @@ public class ConsumerDrainTests : ConsumerTestBase
     [JetStreamFact]
     public async Task HandlerSlowerThanTheDrainPeriod_IsCancelled()
     {
-        var previous = Environment.GetEnvironmentVariable("NATS_DRAIN_TIMEOUT_SECONDS");
-        Environment.SetEnvironmentVariable("NATS_DRAIN_TIMEOUT_SECONDS", "1");
-        try
+        await CreateConsumerAsync(ackWait: TimeSpan.FromMinutes(1));
+        await PublishAsync();
+        StartWith("NATS_DRAIN_TIMEOUT_SECONDS", "1", () => Start(async (_, ct) =>
         {
-            await CreateConsumerAsync(ackWait: TimeSpan.FromMinutes(1));
-            await PublishAsync();
-            Start(async (_, ct) =>
-            {
-                started.TrySetResult();
-                await Task.Delay(System.Threading.Timeout.Infinite, ct);
-                return new NatsAck(true);
-            });
-            await started.Task.WaitAsync(Timeout);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("NATS_DRAIN_TIMEOUT_SECONDS", previous);
-        }
+            started.TrySetResult();
+            await Task.Delay(System.Threading.Timeout.Infinite, ct);
+            return new NatsAck(true);
+        }));
+        await started.Task.WaitAsync(Timeout);
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         await StopAsync();

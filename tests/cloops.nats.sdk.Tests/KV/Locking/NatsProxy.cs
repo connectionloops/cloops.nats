@@ -45,10 +45,24 @@ internal sealed class NatsProxy : IDisposable
 
     private TcpListener Listen(int port)
     {
-        var listener = new TcpListener(IPAddress.Loopback, port);
-        listener.Start();
-        _ = AcceptAsync(listener);
-        return listener;
+        // A process that another test is just starting (a container command) holds copies of this process's sockets
+        // for some milliseconds, so the port can still be in use after Stop.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (true)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, port);
+            try
+            {
+                listener.Start();
+                _ = AcceptAsync(listener);
+                return listener;
+            }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && DateTime.UtcNow < deadline)
+            {
+                listener.Dispose();
+                Thread.Sleep(10);
+            }
+        }
     }
 
     private async Task AcceptAsync(TcpListener listener)

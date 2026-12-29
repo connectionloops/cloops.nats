@@ -4,6 +4,7 @@ Every change to cloops.nats gets an entry here, newest first. Each row in the in
 
 | Date | Change |
 | ---- | ------ |
+| 2026-12-29 | [Ride out short NATS outages (v2.3.0)](#2026-12-29--ride-out-short-nats-outages-v230) |
 | 2026-12-26 | [Dead-letter queue and replay (v2.2.0)](#2026-12-26--dead-letter-queue-and-replay-v220) |
 | 2026-12-24 | [Consumer retries, heartbeats, graceful shutdown, metrics and tracing (v2.1.0)](#2026-12-24--consumer-retries-heartbeats-graceful-shutdown-metrics-and-tracing-v210) |
 | 2026-12-24 | [Distributed locks stay held, and LockLost (v2.1.0)](#2026-12-24--distributed-locks-stay-held-and-locklost-v210) |
@@ -17,6 +18,19 @@ Every change to cloops.nats gets an entry here, newest first. Each row in the in
 | 2026-07-08 | [Consumer interceptors (v1.1.7)](#2026-07-08--consumer-interceptors-v117) |
 | 2025-12-14 | [Schema example and GitHub package metadata (v1.1.6)](#2025-12-14--schema-example-and-github-package-metadata-v116) |
 | 2025-12-14 | [Automatic message validation (v1.1.4, v1.1.5)](#2025-12-14--automatic-message-validation-v114-v115) |
+
+## 2026-12-29 — Ride out short NATS outages (v2.3.0)
+
+- **Publishing (changed default, no code change needed):** a failed JetStream `PublishAsync` on the client's contexts, and so `StreamPublish` of the schema packages, is tried once more after 125 to 250 ms. Without responders always; after a missing confirmation or a passing server error only when the message has a `Nats-Msg-Id`. Results and exceptions stay those of a single attempt. `MaxRetryAttempts` sets the number, 0 turns it off. One retry covers a blip or a lost confirmation, not a server restart. Core NATS is never retried, nor is a payload in pooled memory (`NatsMemoryOwner`).
+- **Starting (changed default, no code change needed):** `ConnectAsync`, `SetupKVStoresAsync` and `MapConsumers` wait up to 2 minutes for NATS and then fail as before. Wrong settings still fail at once. `StartupRetry` sets the time, zero turns it off. Pass the host's token to the new `ConnectAsync(CancellationToken)`, or a shutdown during an outage is delayed, and set a `LoggerFactory`, or the wait is silent. New `GetReadiness()`, which is not ready until every consumer is subscribed.
+- **Credentials (opt-in):** `IgnoreAuthErrorAbort` keeps reconnecting after repeated rejections, which otherwise end the client for good.
+- **Locks (changed):** acquiring retries a transient failure until the caller's timeout and then throws it, instead of throwing at once. `null` never stands for a failure. The first acquisition no longer waits without limit for a lost connection.
+- **Fixes, hidden failures:** a handler that returned `null` had its JetStream message terminated without a log; it now counts as a failed attempt. **Without `MaxDeliver` or `MaxAttempts` it is redelivered after every `AckWait`, without end**, so return an ack for messages to drop. An invalid option on one consumer was not reported while other consumers ran; `MapConsumers` now throws before it starts any.
+- **Logs (changed):** a message that cannot be deserialized is logged without its payload and without the exception text, which can repeat it. Subject, size, payload type, consumer id, stream sequence and delivery count are logged instead. Anything that parses the old text of `Can't process message` needs a change.
+- **Fixes, JetStream consumers:** a message with unreadable headers is no longer handed over as an empty payload; a failed ack of another consumer's replay no longer ends the process; an `AckPolicy` other than `Explicit` and a subscription that ends by itself are logged as errors.
+- **Compatibility:** no breaking API change; assemblies built against 2.x, such as published schema packages, work without a rebuild. The new `ICloopsNatsClient` members have default implementations.
+- **Tests:** lame duck, restart, lost confirmations, rejected credentials and starting without a server, against real servers and a three-node cluster. A race between tests that set environment variables is fixed. **Docs:** new `docs/Outages.md`.
+- **Version:** `MINOR` 2 -> 3; expected 2.3.0.
 
 ## 2026-12-26 — Dead-letter queue and replay (v2.2.0)
 

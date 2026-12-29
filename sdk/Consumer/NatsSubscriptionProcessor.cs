@@ -123,6 +123,9 @@ internal partial class NatsSubscriptionProcessor
     /// </summary>
     internal string RegisteredConsumerId => consumerId;
 
+    /// <summary>When the <c>MapConsumers</c> call began, a <c>Stopwatch</c> timestamp. Its steps share one time limit.</summary>
+    internal long StartedAt { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp();
+
     /// <summary>
     /// Subjects bound to this processor, in registration order.
     /// </summary>

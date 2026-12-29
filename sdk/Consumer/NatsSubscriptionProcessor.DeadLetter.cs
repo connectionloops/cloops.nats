@@ -101,7 +101,7 @@ internal partial class NatsSubscriptionProcessor
 
             // The handler may have used up most of AckWait.
             await rawMsg.AckProgressAsync(new AckOpts { DoubleAck = false }, timeout.Token).ConfigureAwait(false);
-            var ack = await client.JsContext.PublishAsync(
+            var ack = await client.SingleAttemptJsContext.PublishAsync(
                 subject,
                 rawMsg.Data,
                 NatsRawSerializer<byte[]>.Default,
@@ -117,9 +117,9 @@ internal partial class NatsSubscriptionProcessor
             var pause = ex is not (NatsPayloadTooLargeException or NatsHeaderParseException or NatsJSApiException);
             Volatile.Write(ref plan.StoreAgainAt, pause ? Environment.TickCount64 + (long)DeadLetterTimeout.TotalMilliseconds : 0);
 
-            logger.LogCritical(ex,
+            logger.LogCritical(ex is NatsHeaderParseException or NatsDeserializeException ? new NatsUnreadableMessageException(ex) : ex,
                 "Could not store message {StreamSequence} of stream {Stream} on dead-letter subject {DeadLetter} (consumer id {consumerId}, cause {ErrorType}: {ErrorMessage}). It was not terminated and stays in its stream; {Next}",
-                delivery?.Sequence.Stream, delivery?.Stream, subject, consumerId, cause.Type, cause.Message,
+                delivery?.Sequence.Stream, delivery?.Stream, subject, consumerId, cause.Type, cause.LogMessage,
                 isLast ? "the consumer's MaxDeliver is reached, so it will NOT be redelivered" : "it will be redelivered");
             return false;
         }
@@ -127,7 +127,7 @@ internal partial class NatsSubscriptionProcessor
         metricsService?.RecordDeadLetters(consumerId, plan.HandlerName, 1);
         logger.LogError(cause.Exception,
             "Dead-lettered message {StreamSequence} of stream {Stream} on subject {Subject} to {DeadLetter} after {Attempts} attempts (consumer id {consumerId}, cause {ErrorType}: {ErrorMessage})",
-            delivery.Value.Sequence.Stream, delivery.Value.Stream, plan.MatchedSubject, subject, delivery.Value.NumDelivered, consumerId, cause.Type, cause.Message);
+            delivery.Value.Sequence.Stream, delivery.Value.Stream, plan.MatchedSubject, subject, delivery.Value.NumDelivered, consumerId, cause.Type, cause.LogMessage);
         return true;
     }
 

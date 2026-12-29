@@ -7,6 +7,15 @@ internal partial class NatsSubscriptionProcessor
     // Extra time after the drain period for acks to reach the server and cancelled handlers to return.
     private static readonly TimeSpan AckGrace = TimeSpan.FromSeconds(3);
 
+    private volatile bool isSubscribed;
+
+    /// <summary>True from the moment the server knows this subscription or consumer until it ends.</summary>
+    internal bool IsSubscribed
+    {
+        get => isSubscribed && !stopping.IsCancellationRequested;
+        private set => isSubscribed = value;
+    }
+
     private CancellationToken stopping;
     private CancellationToken ackToken;
 
@@ -22,7 +31,8 @@ internal partial class NatsSubscriptionProcessor
     /// </remarks>
     internal async Task Setup(CancellationToken ct)
     {
-        BuildInvocationPlans();
+        if (plans.Count == 0)
+            BuildInvocationPlans();
         subjectMatcher = new NatsSubjectMatcher(Subjects);
         stopping = ct;
         metricsService?.TrackConsumer(
@@ -43,6 +53,8 @@ internal partial class NatsSubscriptionProcessor
         try
         {
             await Listen(ct, handlerCts.Token).WaitAsync(ackToken).ConfigureAwait(false);
+            if (!ct.IsCancellationRequested)
+                logger.LogError("Subscription for consumer id {consumerId} ended although no shutdown was requested, for example because the client was disposed. It receives no more messages", consumerId);
         }
         catch (Exception ex) when (ct.IsCancellationRequested)
         {
@@ -52,6 +64,10 @@ internal partial class NatsSubscriptionProcessor
         {
             logger.LogError(ex, "Subscription processor for consumer id {consumerId} faulted", consumerId);
             Environment.FailFast("CLOOPS NATS Subscription Failed. See the log messages");
+        }
+        finally
+        {
+            IsSubscribed = false;
         }
 
         queue.Complete();

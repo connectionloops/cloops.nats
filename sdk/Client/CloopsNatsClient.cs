@@ -19,9 +19,14 @@ public partial class CloopsNatsClient : ICloopsNatsClient
     public INatsConnection Connection { get; }
 
     /// <summary>
-    /// Default JS context
+    /// Default JS context. Its <c>PublishAsync</c> retries, see <see cref="CloopsNatsClientOptions.MaxRetryAttempts"/>.
     /// </summary>
     public INatsJSContext JsContext { get; }
+
+    /// <summary>
+    /// A context that never retries, for the SDK's own writes, which have their own limits, and for KV.
+    /// </summary>
+    internal INatsJSContext SingleAttemptJsContext { get; }
 
     /// <summary>
     /// Default KV context
@@ -77,7 +82,7 @@ public partial class CloopsNatsClient : ICloopsNatsClient
     /// <param name="creds">The content of the creds for NATS Connection, or null.</param>
     /// <param name="options">
     /// Timeouts, logging and an escape hatch for any other <see cref="NatsOpts"/> value. Null, or an
-    /// options object with every property unset, gives exactly the behaviour of the three argument constructor.
+    /// options object with nothing set, gives exactly the behaviour of the three argument constructor.
     /// </param>
     /// <remarks>
     /// <para>
@@ -92,7 +97,7 @@ public partial class CloopsNatsClient : ICloopsNatsClient
     /// logged under the <see cref="CloopsNatsClient"/> category.
     /// </para>
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">A timeout is zero or negative (other than <see cref="Timeout.InfiniteTimeSpan"/>), or exceeds <see cref="int.MaxValue"/> milliseconds.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A timeout is zero or negative (other than <see cref="Timeout.InfiniteTimeSpan"/>), or exceeds <see cref="int.MaxValue"/> milliseconds, or <see cref="CloopsNatsClientOptions.MaxRetryAttempts"/> is negative.</exception>
     public CloopsNatsClient(
         string url,
         string name,
@@ -103,7 +108,8 @@ public partial class CloopsNatsClient : ICloopsNatsClient
 
         var opts = BuildNatsOpts(url, name, creds, Options);
         Connection = new NatsConnection(opts);
-        JsContext = Connection.CreateJetStreamContext();
+        SingleAttemptJsContext = Connection.CreateJetStreamContext();
+        JsContext = CreateJetStreamContext();
         KvContext = Connection.CreateKeyValueStoreContext();
 
         // Decide from the final NatsOpts rather than the options object, so a LoggerFactory supplied through
@@ -115,5 +121,9 @@ public partial class CloopsNatsClient : ICloopsNatsClient
     }
 
     /// <inheritdoc />
-    public ValueTask DisposeAsync() => Connection.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await disposing.CancelAsync().ConfigureAwait(false); // ends a start that is still waiting for NATS
+        await Connection.DisposeAsync().ConfigureAwait(false);
+    }
 }

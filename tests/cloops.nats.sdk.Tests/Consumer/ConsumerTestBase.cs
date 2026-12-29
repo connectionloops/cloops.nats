@@ -16,6 +16,12 @@ public abstract class ConsumerTestBase : IAsyncLifetime
     protected const string ConsumerId = "it-consumer";
     protected static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>
+    /// Consumers read process-wide environment variables when they are created, and test classes run in parallel:
+    /// without this, a consumer could start with a value that another test has set for its own.
+    /// </summary>
+    internal static readonly object EnvironmentLock = new();
+
     private readonly CancellationTokenSource stop = new();
     private ServiceProvider? services;
 
@@ -85,16 +91,20 @@ public abstract class ConsumerTestBase : IAsyncLifetime
             .AddSingleton(new TestHandler(handle));
         configure?.Invoke(collection);
         services = collection.BuildServiceProvider();
-        Running = (client ?? Client).MapConsumers(services, stop.Token, ["__no_assembly_matches_this__"], true, [(consumer ?? (s => Durable(s)))(Subject)]);
+        lock (EnvironmentLock)
+            Running = (client ?? Client).MapConsumers(services, stop.Token, ["__no_assembly_matches_this__"], true, [(consumer ?? (s => Durable(s)))(Subject)]);
     }
 
     /// <summary>Starts a consumer that reads <paramref name="variable"/> as <paramref name="value"/>.</summary>
     protected static void StartWith(string variable, string value, Action start)
     {
-        var previous = Environment.GetEnvironmentVariable(variable);
-        Environment.SetEnvironmentVariable(variable, value);
-        start();
-        Environment.SetEnvironmentVariable(variable, previous);
+        lock (EnvironmentLock)
+        {
+            var previous = Environment.GetEnvironmentVariable(variable);
+            Environment.SetEnvironmentVariable(variable, value);
+            start();
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
     }
 
     protected Task StopAsync()
@@ -137,6 +147,12 @@ public abstract class ConsumerTestBase : IAsyncLifetime
     {
         public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
 
+        /// <summary>The exceptions that were logged.</summary>
+        public ConcurrentQueue<Exception> Errors { get; } = new();
+
+        /// <summary>Everything a log would contain, with the full exceptions.</summary>
+        public string Text => string.Join('\n', Entries.Select(e => e.Message).Concat(Errors.Select(e => e.ToString())));
+
         public ILogger CreateLogger(string categoryName) => this;
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -144,7 +160,11 @@ public abstract class ConsumerTestBase : IAsyncLifetime
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, formatter(state, exception)));
+        {
+            if (exception is not null)
+                Errors.Enqueue(exception);
+            Entries.Enqueue((logLevel, formatter(state, exception)));
+        }
 
         public void AddProvider(ILoggerProvider provider) { }
 

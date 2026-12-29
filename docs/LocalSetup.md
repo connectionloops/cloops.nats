@@ -126,6 +126,8 @@ NATS_TEST_URL=nats://127.0.0.1:14333 dotnet test tests/cloops.nats.sdk.Tests/clo
 
 Each test creates and deletes its own stream, so any JetStream enabled server works, including the Docker Compose one (`NATS_TEST_URL=nats://127.0.0.1:4222`). Do not point it at port 14222: other tests use that address as a server that is not running.
 
+The tests in `Outages/` that stop, restart or reconfigure a server start one of their own with Docker (`nats:2.14`) and remove it afterwards. They are skipped without Docker. For a compatible CLI, set its name: `NATS_TEST_DOCKER=podman`.
+
 ## 🔧 Development Workflow
 
 ### Typical Development Session

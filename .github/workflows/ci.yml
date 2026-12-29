@@ -20,7 +20,7 @@ env:
   PROJECT: sdk/cloops.nats.sdk.csproj
   BUILD_CONFIGURATION: Release
   MAJOR: 2
-  MINOR: 2
+  MINOR: 3
 
 jobs:
   build:

@@ -120,6 +120,21 @@ public class DeadLetterEndingTests : DeadLetterTestBase
     }
 
     [JetStreamFact]
+    public async Task UnreadablePayload_IsNotLogged()
+    {
+        await CreateStreamsAsync();
+        await CreateDurableAsync();
+        await PublishRawAsync("""{"value":"Jane-Doe"}""");
+
+        Start((_, _) => Run(new NatsAck(true)), s => WithDeadLetter(s));
+
+        await EndedAsync();
+        await UntilAsync(() => Task.FromResult(Logs.Entries.Any(e => e.Message.StartsWith("Dead-lettered message"))));
+        Assert.DoesNotContain("Jane", Logs.Text);
+        Assert.Contains("System.Text.Json.JsonException at line 0", Logs.Text);
+    }
+
+    [JetStreamFact]
     public async Task PayloadFailsValidation()
     {
         await CreateStreamsAsync();
